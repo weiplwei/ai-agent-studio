@@ -106,15 +106,18 @@ body,
   background: linear-gradient(90deg, #d86548, #df9328);
   color: #fff;
   padding: 5px 14px;
-  border-radius: 999px;
+  border-radius: 16px;
   font-size: 12px;
   font-weight: 700;
   box-shadow: 0 6px 18px rgba(216, 101, 72, 0.35);
   display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   pointer-events: auto;
-  white-space: nowrap;
+  max-width: calc(100vw - 24px);
+  text-align: center;
 }
 
 .hud-bottom {
@@ -235,6 +238,8 @@ body,
   border-radius: 999px;
   background: #f3eadc;
   color: var(--ink-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .status-badge.sage {
@@ -256,7 +261,8 @@ body,
 .drawer-backdrop {
   position: absolute;
   inset: 0;
-  background: rgba(61, 44, 33, 0.26);
+  background: rgba(42, 30, 22, 0.38);
+  backdrop-filter: blur(1.5px);
   z-index: 40;
   display: flex;
   justify-content: flex-end;
@@ -276,7 +282,8 @@ body,
 .modal-backdrop {
   position: absolute;
   inset: 0;
-  background: rgba(61, 44, 33, 0.34);
+  background: rgba(42, 30, 22, 0.48);
+  backdrop-filter: blur(2px);
   z-index: 45;
   display: flex;
   align-items: center;
@@ -405,4 +412,60 @@ body,
   font-weight: 600;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
   z-index: 60;
+}
+
+/* Responsive adjustments for Antigravity Aux Pane & compact viewports */
+@media (max-width: 860px) {
+  .hud-top {
+    top: 8px;
+    left: 8px;
+    right: 8px;
+    gap: 6px;
+  }
+
+  .hud-pill-group {
+    border-radius: 14px;
+    padding: 5px 8px;
+    gap: 5px;
+    max-width: 100%;
+  }
+
+  .brand-badge {
+    font-size: 12px;
+  }
+
+  .cozy-btn {
+    padding: 5px 9px;
+    font-size: 11px;
+  }
+
+  .cozy-select {
+    padding: 4px 7px;
+    font-size: 11px;
+  }
+
+  .demo-banner {
+    font-size: 11px;
+    padding: 4px 10px;
+  }
+
+  .hud-bottom {
+    bottom: 8px;
+    width: calc(100vw - 16px);
+    max-width: calc(100vw - 16px);
+    flex-wrap: wrap;
+    justify-content: center;
+    overflow-x: visible;
+    border-radius: 16px;
+    padding: 6px 8px;
+    gap: 5px;
+  }
+
+  .legend-chip {
+    display: none;
+  }
+
+  .modal-card {
+    max-height: 92vh;
+  }
 }

@@ -15,6 +15,7 @@ export const App: React.FC = () => {
   const [selected, setSelected] = useState<SelectedEntity | null>(null);
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
   const [resetCameraSeq, setResetCameraSeq] = useState(0);
+  const [showLegend, setShowLegend] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
 
   const showToast = (msg: string) => {
@@ -76,12 +77,32 @@ export const App: React.FC = () => {
         onUpdateSettings={handleUpdateSettings}
       />
 
-      <div className="legend-chip">
-        <div><strong>操作提示：</strong>拖拽平移 · 滚轮缩放 · 点击小人查看详情</div>
-        <div style={{ marginTop: 3 }}>
-          <span style={{ color: '#2F6653', fontWeight: 700 }}>● 绿圈</span>=真实绑定实例 · 无绿圈=空闲待命
+      {showLegend && (
+        <div className="legend-chip">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <span><strong>操作提示：</strong>拖拽平移 · 滚轮缩放 · 点击小人</span>
+            <button
+              type="button"
+              aria-label="关闭操作提示"
+              onClick={() => setShowLegend(false)}
+              style={{
+                border: 'none',
+                background: 'transparent',
+                color: 'var(--ink-muted)',
+                cursor: 'pointer',
+                fontSize: 12,
+                padding: '0 2px',
+                lineHeight: 1,
+              }}
+            >
+              ✕
+            </button>
+          </div>
+          <div style={{ marginTop: 3 }}>
+            <span style={{ color: '#2F6653', fontWeight: 700 }}>● 绿圈</span>=真实运行 · <span style={{ color: '#B87314', fontWeight: 700 }}>● 琥珀圈</span>=演示运行 · 无圈=休息待命
+          </div>
         </div>
-      </div>
+      )}
 
       <BottomDock
         activeModal={activeModal}

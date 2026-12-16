@@ -1,6 +1,5 @@
 import type { DayNightMode, OfficeTheme } from '@studio/shared';
 import {
-  GLASS_PARTITIONS,
   MAP_COLS,
   MAP_ROWS,
   ROOMS,
@@ -8,7 +7,7 @@ import {
   TILE_W,
   tileToScreen,
   type FurnitureItem,
-  type GlassPartition,
+  type GlassWallTileSegment,
   type RoomRect,
 } from './iso-map.js';
 import { resolveTimePhase } from './atmosphere.js';
@@ -120,13 +119,13 @@ function drawIsoBox(
   drawIsoDiamond(ctx, cx, topY, w, h, topColor, strokeColor);
 }
 
-// Offscreen static floor/walls/sunlight cache for crisp 60FPS performance
+// Offscreen static floor/walls/sunlight cache for crisp 60FPS performance across 36x32 map
 let cachedLayerKey = '';
 let cachedLayerCanvas: HTMLCanvasElement | null = null;
-const CACHE_ORIGIN_X = 900;
-const CACHE_ORIGIN_Y = 120;
-const CACHE_W = 1900;
-const CACHE_H = 1050;
+const CACHE_ORIGIN_X = 840;
+const CACHE_ORIGIN_Y = 100;
+const CACHE_W = 1800;
+const CACHE_H = 1000;
 
 function getOrBuildStaticLayer(
   theme: OfficeTheme,
@@ -135,7 +134,7 @@ function getOrBuildStaticLayer(
 ): HTMLCanvasElement | null {
   if (typeof document === 'undefined') return null;
   const phase = resolveTimePhase(dayNightMode);
-  const key = `${theme}:${phase}:${showDecorProps ? 1 : 0}`;
+  const key = `v2:${theme}:${phase}:${showDecorProps ? 1 : 0}`;
   if (cachedLayerCanvas && cachedLayerKey === key) {
     return cachedLayerCanvas;
   }
@@ -158,7 +157,7 @@ function getOrBuildStaticLayer(
     }
   }
 
-  // 1. Floor tiles: honey oak planks across main rooms, slate in devops/qa, checkered tile in lounge
+  // 1. Floor tiles: warm oak planks across main rooms, slate in devops/qa, soft checkered tile in lounge
   for (let ty = 0; ty < MAP_ROWS; ty++) {
     for (let tx = 0; tx < MAP_COLS; tx++) {
       const { x, y } = tileToScreen(tx, ty);
@@ -167,7 +166,7 @@ function getOrBuildStaticLayer(
       let fill = hash === 0 ? pal.plankA : hash === 1 ? pal.plankB : pal.plankC;
 
       if (room?.id === 'lounge') {
-        fill = (tx + ty) % 2 === 0 ? '#F4EFE4' : '#D5E5CC';
+        fill = (tx + ty) % 2 === 0 ? '#F4EFE4' : '#DCEBD4';
       } else if (room?.id === 'devops' || room?.id === 'qa') {
         fill = (tx + ty) % 2 === 0 ? '#DCE4EC' : '#D2DCE6';
       } else if (room?.id === 'design') {
@@ -176,7 +175,6 @@ function getOrBuildStaticLayer(
 
       drawIsoDiamond(ctx, x, y, TILE_W, TILE_H, fill, pal.seam);
 
-      // Subtle wood plank seam diagonal highlight on main wood floors
       if (!room || (room.id !== 'lounge' && room.id !== 'devops' && room.id !== 'qa')) {
         ctx.strokeStyle = 'rgba(255, 250, 235, 0.25)';
         ctx.lineWidth = 0.8;
@@ -188,28 +186,28 @@ function getOrBuildStaticLayer(
     }
   }
 
-  // 2. Woven department rugs with double stitched border
+  // 2. Woven department rugs — exact symmetric inset inside each RoomRect
   for (const room of ROOMS) {
     if (!room.rugColor) continue;
-    const rx = room.x + 1.2;
-    const ry = room.y + 1.2;
-    const rw = Math.max(2, room.w - 2.4);
-    const rh = Math.max(2, room.h - 2.4);
+    const rx = room.x + 1.0;
+    const ry = room.y + 1.0;
+    const rw = Math.max(2, room.w - 2.0);
+    const rh = Math.max(2, room.h - 2.0);
     const p0 = tileToScreen(rx, ry);
     const p1 = tileToScreen(rx + rw, ry);
     const p2 = tileToScreen(rx + rw, ry + rh);
     const p3 = tileToScreen(rx, ry + rh);
     ctx.save();
     ctx.beginPath();
-    ctx.moveTo(p0.x, p0.y + TILE_H / 2);
-    ctx.lineTo(p1.x, p1.y + TILE_H / 2);
-    ctx.lineTo(p2.x, p2.y + TILE_H / 2);
-    ctx.lineTo(p3.x, p3.y + TILE_H / 2);
+    ctx.moveTo(p0.x, p0.y);
+    ctx.lineTo(p1.x, p1.y);
+    ctx.lineTo(p2.x, p2.y);
+    ctx.lineTo(p3.x, p3.y);
     ctx.closePath();
     ctx.fillStyle = room.rugColor;
-    ctx.globalAlpha = 0.42;
+    ctx.globalAlpha = 0.38;
     ctx.fill();
-    ctx.globalAlpha = 0.65;
+    ctx.globalAlpha = 0.68;
     ctx.strokeStyle = '#FFF9EE';
     ctx.lineWidth = 1.6;
     ctx.setLineDash([4, 3]);
@@ -217,7 +215,7 @@ function getOrBuildStaticLayer(
     ctx.restore();
   }
 
-  // 3. Tall isometric studio back walls (brick left wing + indigo creative right wing)
+  // 3. Tall isometric studio back walls (brick left wing + indigo creative right wing) with skewed brick courses
   const wallH = 44;
   for (let tx = 0; tx < MAP_COLS; tx++) {
     const p = tileToScreen(tx, 0);
@@ -226,34 +224,41 @@ function getOrBuildStaticLayer(
     const shadeC = isCreativeWing ? pal.wallIndigoShade : pal.wallBrickShade;
     drawIsoBox(ctx, p.x, p.y, TILE_W, TILE_H, wallH, '#FAF0E1', shadeC, topC);
 
-    // Brick / pixel-art wall accent courses
-    ctx.fillStyle = isCreativeWing ? 'rgba(255,255,255,0.12)' : 'rgba(92, 36, 28, 0.16)';
     if (tx % 2 === 0) {
-      ctx.fillRect(p.x + 2, p.y - 28, 10, 4);
-      ctx.fillRect(p.x + 8, p.y - 16, 10, 4);
+      ctx.fillStyle = isCreativeWing ? 'rgba(255,255,255,0.12)' : 'rgba(92, 36, 28, 0.16)';
+      ctx.beginPath();
+      ctx.moveTo(p.x + 2, p.y - 28);
+      ctx.lineTo(p.x + 12, p.y - 23);
+      ctx.lineTo(p.x + 12, p.y - 19);
+      ctx.lineTo(p.x + 2, p.y - 24);
+      ctx.closePath();
+      ctx.fill();
     }
-    // Baseboard trim
     drawIsoBox(ctx, p.x, p.y, TILE_W, TILE_H, 5, '#8B6242', pal.trim, '#755237');
   }
 
   for (let ty = 1; ty < MAP_ROWS; ty++) {
     const p = tileToScreen(0, ty);
     drawIsoBox(ctx, p.x, p.y, TILE_W, TILE_H, wallH, '#FAF0E1', pal.wallBrickShade, pal.wallBrick);
-    ctx.fillStyle = 'rgba(92, 36, 28, 0.16)';
     if (ty % 2 === 0) {
-      ctx.fillRect(p.x - 14, p.y - 26, 10, 4);
-      ctx.fillRect(p.x - 8, p.y - 14, 10, 4);
+      ctx.fillStyle = 'rgba(92, 36, 28, 0.16)';
+      ctx.beginPath();
+      ctx.moveTo(p.x - 14, p.y - 21);
+      ctx.lineTo(p.x - 4, p.y - 26);
+      ctx.lineTo(p.x - 4, p.y - 22);
+      ctx.lineTo(p.x - 14, p.y - 17);
+      ctx.closePath();
+      ctx.fill();
     }
     drawIsoBox(ctx, p.x, p.y, TILE_W, TILE_H, 5, '#8B6242', pal.trim, '#755237');
   }
 
-  // 4. Multi-pane tall studio windows + diagonal sunlight beams / warm night glow
+  // 4. Multi-pane tall studio windows + diagonal sunlight beams
   if (showDecorProps) {
     const isNight = phase === 'night';
     const windowSky = isNight ? '#1D2B4A' : phase === 'sunset' ? '#F6B88D' : '#BEE6FA';
     const beamColor = isNight ? 'rgba(255, 224, 150, 0.08)' : phase === 'sunset' ? 'rgba(255, 196, 130, 0.18)' : 'rgba(255, 252, 224, 0.19)';
 
-    // Back-right windows (along ty = 0)
     for (const wx of [4, 14, 26, 31]) {
       const wp = tileToScreen(wx, 0);
       ctx.save();
@@ -269,7 +274,6 @@ function getOrBuildStaticLayer(
       ctx.fill();
       ctx.stroke();
 
-      // Window mullions
       ctx.beginPath();
       ctx.moveTo(wp.x + 2, wp.y - 26.5);
       ctx.lineTo(wp.x + 2, wp.y - 3.5);
@@ -277,7 +281,6 @@ function getOrBuildStaticLayer(
       ctx.lineTo(wp.x + 18, wp.y - 7.5);
       ctx.stroke();
 
-      // Cast sunlight / moonlight pool onto floor
       ctx.fillStyle = beamColor;
       ctx.beginPath();
       ctx.moveTo(wp.x - 14, wp.y + 8);
@@ -289,8 +292,7 @@ function getOrBuildStaticLayer(
       ctx.restore();
     }
 
-    // Back-left windows (along tx = 0)
-    for (const wy of [4, 12, 21]) {
+    for (const wy of [4, 12, 19, 27]) {
       const wp = tileToScreen(0, wy);
       ctx.save();
       ctx.fillStyle = windowSky;
@@ -321,7 +323,6 @@ function getOrBuildStaticLayer(
       ctx.restore();
     }
 
-    // Framed pixel-art posters on indigo creative wall
     for (const px of [23, 29]) {
       const pp = tileToScreen(px, 0);
       ctx.save();
@@ -360,7 +361,6 @@ export function renderStudioFloor(
     ctx.drawImage(staticCanvas, -CACHE_ORIGIN_X, -CACHE_ORIGIN_Y);
   }
 
-  // Dynamic glowing room outline when an agent is active in that room
   for (const room of ROOMS) {
     if (!activeRooms.has(room.id)) continue;
     const c0 = tileToScreen(room.x, room.y);
@@ -382,93 +382,82 @@ export function renderStudioFloor(
   void nowMs;
 }
 
-/** Sleek industrial charcoal-framed glass partitions between departments */
-export function renderGlassPartitionSegment(
+/**
+ * Renders a single 1-tile glass partition segment so painter's algorithm sorting never fails.
+ */
+export function renderGlassTileSegment(
   ctx: CanvasRenderingContext2D,
-  seg: GlassPartition,
+  seg: GlassWallTileSegment,
 ): void {
-  const isVerticalInGrid = Math.abs(seg.x1 - seg.x2) < 0.01;
-  const start = isVerticalInGrid ? seg.y1 : seg.x1;
-  const end = isVerticalInGrid ? seg.y2 : seg.x2;
+  const pA = tileToScreen(seg.x1, seg.y1);
+  const pB = tileToScreen(seg.x2, seg.y2);
+  const h = 26;
 
-  const drawSub = (a: number, b: number) => {
-    if (b <= a) return;
-    const pA = isVerticalInGrid ? tileToScreen(seg.x1, a) : tileToScreen(a, seg.y1);
-    const pB = isVerticalInGrid ? tileToScreen(seg.x1, b) : tileToScreen(b, seg.y1);
-    const h = 28;
+  ctx.save();
+  // Tinted translucent glass pane
+  ctx.fillStyle = 'rgba(165, 216, 242, 0.24)';
+  ctx.beginPath();
+  ctx.moveTo(pA.x, pA.y - h);
+  ctx.lineTo(pB.x, pB.y - h);
+  ctx.lineTo(pB.x, pB.y);
+  ctx.lineTo(pA.x, pA.y);
+  ctx.closePath();
+  ctx.fill();
 
-    ctx.save();
-    // Glass pane fill
-    ctx.fillStyle = 'rgba(165, 216, 242, 0.24)';
-    ctx.beginPath();
-    ctx.moveTo(pA.x, pA.y - h);
-    ctx.lineTo(pB.x, pB.y - h);
-    ctx.lineTo(pB.x, pB.y);
-    ctx.lineTo(pA.x, pA.y);
-    ctx.closePath();
-    ctx.fill();
+  // Glass reflection glint
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(pA.x + (pB.x - pA.x) * 0.25, pA.y + (pB.y - pA.y) * 0.25 - h + 4);
+  ctx.lineTo(pA.x + (pB.x - pA.x) * 0.5, pA.y + (pB.y - pA.y) * 0.5 - 4);
+  ctx.stroke();
 
-    // Diagonal glass reflection highlight
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(pA.x + (pB.x - pA.x) * 0.25, pA.y + (pB.y - pA.y) * 0.25 - h + 4);
-    ctx.lineTo(pA.x + (pB.x - pA.x) * 0.45, pA.y + (pB.y - pA.y) * 0.45 - 4);
-    ctx.stroke();
+  // Charcoal steel top/bottom rail + slim vertical post
+  ctx.strokeStyle = '#2E3440';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.moveTo(pA.x, pA.y - h);
+  ctx.lineTo(pB.x, pB.y - h);
+  ctx.moveTo(pA.x, pA.y);
+  ctx.lineTo(pB.x, pB.y);
+  ctx.stroke();
 
-    // Charcoal steel top/bottom frame
-    ctx.strokeStyle = '#2E3440';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(pA.x, pA.y - h);
-    ctx.lineTo(pB.x, pB.y - h);
-    ctx.moveTo(pA.x, pA.y);
-    ctx.lineTo(pB.x, pB.y);
-    ctx.stroke();
-
-    // Vertical mullions every ~2 tiles
-    const steps = Math.max(1, Math.round((b - a) / 2));
-    for (let i = 0; i <= steps; i++) {
-      const t = i / steps;
-      const mx = pA.x + (pB.x - pA.x) * t;
-      const my = pA.y + (pB.y - pA.y) * t;
-      ctx.beginPath();
-      ctx.moveTo(mx, my - h);
-      ctx.lineTo(mx, my);
-      ctx.stroke();
-    }
-    ctx.restore();
-  };
-
-  if (seg.doorStart !== undefined && seg.doorEnd !== undefined) {
-    drawSub(start, seg.doorStart);
-    drawSub(seg.doorEnd, end);
-  } else {
-    drawSub(start, end);
-  }
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(pA.x, pA.y - h);
+  ctx.lineTo(pA.x, pA.y);
+  ctx.moveTo(pB.x, pB.y - h);
+  ctx.lineTo(pB.x, pB.y);
+  ctx.stroke();
+  ctx.restore();
 }
 
+/**
+ * Floor-level department plaques drawn BEFORE furniture and characters so labels never occlude sprites or nameplates.
+ */
 export function renderRoomLabels(ctx: CanvasRenderingContext2D, activeRooms: Set<string>): void {
   for (const room of ROOMS) {
     const isHot = activeRooms.has(room.id);
-    const labelPos = tileToScreen(room.x + room.w * 0.5, room.y + 0.35);
+    const tx = room.labelTile ? room.labelTile.tx + 0.5 : room.x + room.w * 0.5;
+    const ty = room.labelTile ? room.labelTile.ty + 0.5 : room.y + room.h - 0.6;
+    const labelPos = tileToScreen(tx, ty);
     ctx.save();
-    ctx.font = '700 11px "PingFang SC", "Microsoft YaHei UI", sans-serif';
+    ctx.font = '700 10px "PingFang SC", "Microsoft YaHei UI", sans-serif';
     const textW = ctx.measureText(room.label).width;
-    const pillW = textW + 16;
-    const pillH = 20;
+    const pillW = textW + 14;
+    const pillH = 17;
     const px = labelPos.x - pillW / 2;
-    const py = labelPos.y - 26;
-    ctx.fillStyle = isHot ? room.accent : 'rgba(255, 250, 240, 0.94)';
+    const py = labelPos.y - pillH / 2;
+    ctx.fillStyle = isHot ? room.accent : 'rgba(255, 250, 240, 0.90)';
     ctx.strokeStyle = room.accent;
-    ctx.lineWidth = 1.6;
-    roundRect(ctx, px, py, pillW, pillH, 9);
+    ctx.lineWidth = 1.4;
+    roundRect(ctx, px, py, pillW, pillH, 7);
     ctx.fill();
     ctx.stroke();
-    ctx.fillStyle = isHot ? '#fff' : '#4a3525';
+    ctx.fillStyle = isHot ? '#FFFFFF' : '#5C4330';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(room.label, labelPos.x, py + pillH / 2 + 0.5);
+    ctx.fillText(room.label, labelPos.x, labelPos.y + 0.5);
     ctx.restore();
   }
 }
@@ -482,12 +471,12 @@ function drawContactShadow(ctx: CanvasRenderingContext2D, x: number, y: number, 
   ctx.restore();
 }
 
-function drawSwivelChair(ctx: CanvasRenderingContext2D, x: number, y: number, color = '#334155'): void {
-  // Base star + seat + backrest
+function drawSwivelChair(ctx: CanvasRenderingContext2D, x: number, y: number, color = '#3B4252'): void {
   ctx.fillStyle = '#1E293B';
-  ctx.fillRect(x - 5, y + 10, 10, 2);
-  drawIsoBox(ctx, x, y + 4, 14, 7, 5, color, '#1E293B', '#334155');
-  drawIsoBox(ctx, x + 3, y - 3, 6, 6, 9, color, '#1E293B', '#334155');
+  ctx.fillRect(x - 6, y + 10, 12, 2);
+  ctx.fillRect(x - 1, y + 5, 2, 6);
+  drawIsoBox(ctx, x, y + 2, 15, 8, 5, color, '#1E293B', '#334155');
+  drawIsoBox(ctx, x + 3, y - 3, 7, 6, 8, color, '#1E293B', '#334155');
 }
 
 export function renderFurnitureItem(
@@ -502,52 +491,53 @@ export function renderFurnitureItem(
   }
   const { x, y } = tileToScreen(item.tx, item.ty);
 
+  ctx.save();
+  if (item.facing === 'sw' && (item.kind === 'bookshelf' || item.kind === 'sofa')) {
+    ctx.translate(x, y);
+    ctx.scale(-1, 1);
+    ctx.translate(-x, -y);
+  }
+
   switch (item.kind) {
     case 'boss_desk': {
-      drawContactShadow(ctx, x, y, 28, 14);
-      drawSwivelChair(ctx, x + 6, y - 6, '#9B3B2B');
-      drawIsoBox(ctx, x, y, 52, 26, 14, '#B97844', '#855029', '#9E6235');
-      // Under-desk cabinet + brass trim
-      drawIsoBox(ctx, x - 10, y + 1, 14, 10, 11, '#A66A3B', '#744422', '#8B542C');
-      // Dual executive laptop + desk lamp
-      drawIsoBox(ctx, x - 3, y - 12, 16, 8, 2, '#475569', '#1E293B', '#334155');
-      drawIsoBox(ctx, x - 6, y - 15, 13, 3, 10, '#BAE6FD', '#2563EB', '#3B82F6');
+      drawContactShadow(ctx, x + 8, y + 2, 34, 17);
+      drawSwivelChair(ctx, x + 6, y - 9, '#9B3B2B');
+      drawIsoBox(ctx, x + 6, y + 2, 58, 28, 14, '#B97844', '#855029', '#9E6235');
+      drawIsoBox(ctx, x - 6, y + 4, 16, 10, 11, '#A66A3B', '#744422', '#8B542C');
+      drawIsoBox(ctx, x + 4, y - 10, 18, 9, 2, '#475569', '#1E293B', '#334155');
+      drawIsoBox(ctx, x + 1, y - 13, 14, 3, 10, '#BAE6FD', '#2563EB', '#3B82F6');
       ctx.fillStyle = '#F59E0B';
       ctx.beginPath();
-      ctx.arc(x + 14, y - 13, 3.5, 0, Math.PI * 2);
+      ctx.arc(x + 20, y - 11, 3.5, 0, Math.PI * 2);
       ctx.fill();
       break;
     }
     case 'desk_dual':
     case 'desk_single': {
-      drawContactShadow(ctx, x, y, 24, 12);
-      // Ergonomic swivel chair behind desk
-      drawSwivelChair(ctx, x + 4, y + 6, '#3B4252');
-      // Under-desk PC tower with LED
-      drawIsoBox(ctx, x + 13, y + 2, 10, 12, 11, '#334155', '#1E293B', '#283142');
+      drawContactShadow(ctx, x, y, 25, 13);
+      drawIsoBox(ctx, x + 14, y + 2, 10, 12, 11, '#334155', '#1E293B', '#283142');
       ctx.fillStyle = isRoomBusy ? '#34D399' : '#60A5FA';
-      ctx.fillRect(x + 14, y - 4, 2, 2);
-      // Desk surface (white/oak modern studio desk)
-      drawIsoBox(ctx, x, y, 42, 21, 12, '#F3EDE2', '#C9BBA8', '#DFD3C3');
-      // Monitors with active glowing screens
+      ctx.fillRect(x + 15, y - 4, 2, 2);
+      // Warm birch/oak studio desk top
+      drawIsoBox(ctx, x, y, 44, 22, 12, '#F4EDE1', '#C8B8A2', '#DED0BE');
       const pulse = isRoomBusy ? (Math.sin(nowMs * 0.006 + item.tx) + 1) * 0.5 : 0.25;
-      const scrColor = isRoomBusy ? `rgba(103, 232, 249, ${0.75 + pulse * 0.25})` : '#94A3B8';
-      drawIsoBox(ctx, x - 6, y - 12, 15, 4, 11, scrColor, '#1E293B', '#334155');
-      // Mini code lines on screen
+      const scrColor = isRoomBusy ? `rgba(103, 232, 249, ${0.78 + pulse * 0.22})` : '#94A3B8';
+      drawIsoBox(ctx, x - 7, y - 12, 16, 4, 11, scrColor, '#1E293B', '#334155');
       if (isRoomBusy) {
         ctx.fillStyle = '#0F172A';
-        ctx.fillRect(x - 10, y - 19, 7, 1.5);
-        ctx.fillRect(x - 10, y - 16, 5, 1.5);
+        ctx.fillRect(x - 11, y - 19, 8, 1.5);
+        ctx.fillRect(x - 11, y - 16, 5, 1.5);
       }
       if (item.kind === 'desk_dual') {
-        drawIsoBox(ctx, x + 8, y - 7, 14, 4, 11, scrColor, '#1E293B', '#334155');
+        drawIsoBox(ctx, x + 8, y - 7, 15, 4, 11, scrColor, '#1E293B', '#334155');
       }
-      // Keyboard + coffee mug
-      drawIsoBox(ctx, x - 2, y - 4, 12, 5, 1.2, '#475569', '#334155', '#1E293B');
+      drawIsoBox(ctx, x - 2, y - 4, 13, 5, 1.2, '#475569', '#334155', '#1E293B');
       ctx.fillStyle = '#E07A5F';
       ctx.beginPath();
       ctx.arc(x - 14, y - 4, 2.8, 0, Math.PI * 2);
       ctx.fill();
+      // Ergonomic swivel chair aligned neatly at the front seating spot AFTER desk so it never vanishes behind it
+      drawSwivelChair(ctx, x - 6, y + 11, '#3B4252');
       break;
     }
     case 'whiteboard': {
@@ -559,7 +549,6 @@ export function renderFurnitureItem(
       ctx.fillRect(x - 1, y - 20, 7, 5);
       ctx.fillStyle = '#EF4444';
       ctx.fillRect(x + 7, y - 23, 5, 5);
-      // Diagram connector line
       ctx.strokeStyle = '#3B82F6';
       ctx.lineWidth = 1.2;
       ctx.beginPath();
@@ -581,55 +570,59 @@ export function renderFurnitureItem(
       break;
     }
     case 'meeting_table': {
-      drawContactShadow(ctx, x, y, 34, 17);
-      drawIsoBox(ctx, x, y, 66, 33, 12, '#EAD6B5', '#B99A6C', '#D2B588');
-      // Conference centerpiece + notebooks
-      drawIsoBox(ctx, x - 12, y - 6, 9, 6, 1.5, '#FFFDF8', '#CBD5E1', '#E2E8F0');
-      drawIsoBox(ctx, x + 10, y + 1, 9, 6, 1.5, '#FFFDF8', '#CBD5E1', '#E2E8F0');
+      drawContactShadow(ctx, x, y, 42, 20);
+      drawSwivelChair(ctx, x - 16, y - 6, '#5C768D');
+      drawSwivelChair(ctx, x + 16, y - 6, '#5C768D');
+      drawIsoBox(ctx, x, y, 74, 36, 12, '#EAD6B5', '#B99A6C', '#D2B588');
+      drawIsoBox(ctx, x - 16, y - 6, 10, 6, 1.5, '#FFFDF8', '#CBD5E1', '#E2E8F0');
+      drawIsoBox(ctx, x + 12, y + 1, 10, 6, 1.5, '#FFFDF8', '#CBD5E1', '#E2E8F0');
       ctx.fillStyle = '#4EA885';
       ctx.beginPath();
       ctx.arc(x, y - 4, 5.5, 0, Math.PI * 2);
       ctx.fill();
+      drawSwivelChair(ctx, x - 16, y + 14, '#5C768D');
+      drawSwivelChair(ctx, x + 12, y + 14, '#5C768D');
       break;
     }
     case 'sofa':
     case 'sofa_corner': {
-      drawContactShadow(ctx, x, y, 26, 13);
-      const isLeather = item.kind === 'sofa';
-      const topC = isLeather ? '#4A5568' : '#7DB399';
-      const leftC = isLeather ? '#2D3748' : '#588C73';
-      const rightC = isLeather ? '#3B4659' : '#699E85';
-      drawIsoBox(ctx, x, y, 48, 22, 10, topC, leftC, rightC);
-      drawIsoBox(ctx, x - 6, y - 8, 40, 8, 12, topC, leftC, rightC);
-      // Throw pillow
+      drawContactShadow(ctx, x + 8, y + 4, 30, 14);
+      const isWarmLeather = item.kind === 'sofa';
+      const topC = isWarmLeather ? '#D69A6C' : '#7DB399';
+      const leftC = isWarmLeather ? '#A26B44' : '#588C73';
+      const rightC = isWarmLeather ? '#BC8156' : '#699E85';
+      drawIsoBox(ctx, x + 6, y + 3, 52, 24, 10, topC, leftC, rightC);
+      drawIsoBox(ctx, x + 1, y - 5, 44, 8, 11, topC, leftC, rightC);
       ctx.fillStyle = '#F4D35E';
       ctx.beginPath();
-      ctx.arc(x - 11, y - 8, 4.2, 0, Math.PI * 2);
+      ctx.arc(x - 6, y - 5, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#F6AD55';
+      ctx.beginPath();
+      ctx.arc(x + 14, y - 2, 3.8, 0, Math.PI * 2);
       ctx.fill();
       break;
     }
     case 'foosball': {
-      drawContactShadow(ctx, x, y, 26, 14);
-      // Legs + wood cabinet + green pitch + player rods
-      drawIsoBox(ctx, x, y, 42, 22, 13, '#2E9F65', '#B97844', '#D29258');
+      drawContactShadow(ctx, x + 6, y + 2, 28, 15);
+      drawIsoBox(ctx, x + 6, y + 2, 46, 24, 13, '#2E9F65', '#B97844', '#D29258');
       ctx.strokeStyle = '#E2E8F0';
       ctx.lineWidth = 1.6;
       for (const off of [-8, 0, 8]) {
         ctx.beginPath();
-        ctx.moveTo(x - 14, y - 8 + off * 0.5);
-        ctx.lineTo(x + 14, y - 14 + off * 0.5);
+        ctx.moveTo(x - 8, y - 6 + off * 0.5);
+        ctx.lineTo(x + 20, y - 12 + off * 0.5);
         ctx.stroke();
       }
       ctx.fillStyle = '#EF4444';
-      ctx.fillRect(x - 5, y - 12, 3, 3);
+      ctx.fillRect(x + 1, y - 10, 3, 3);
       ctx.fillStyle = '#3B82F6';
-      ctx.fillRect(x + 4, y - 10, 3, 3);
+      ctx.fillRect(x + 10, y - 8, 3, 3);
       break;
     }
     case 'vending_machine': {
       drawContactShadow(ctx, x, y, 16, 9);
       drawIsoBox(ctx, x, y, 24, 15, 36, '#E2E8F0', '#CBD5E1', '#F8FAFC');
-      // Illuminated snack glass window
       ctx.fillStyle = '#1E293B';
       ctx.fillRect(x + 1, y - 28, 10, 18);
       const snacks = ['#F59E0B', '#EF4444', '#10B981', '#3B82F6'];
@@ -708,15 +701,19 @@ export function renderFurnitureItem(
     }
     case 'drawing_board': {
       drawContactShadow(ctx, x, y, 20, 11);
-      drawIsoBox(ctx, x, y, 36, 18, 15, '#FFF1F6', '#D49BAE', '#EBB8C8');
+      drawIsoBox(ctx, x, y, 38, 19, 14, '#FFF1F6', '#D49BAE', '#EBB8C8');
       ctx.fillStyle = '#FB923C';
-      ctx.fillRect(x - 6, y - 11, 11, 7);
+      ctx.fillRect(x - 6, y - 10, 11, 7);
+      drawSwivelChair(ctx, x - 6, y + 10, '#A8557A');
       break;
     }
     case 'qa_rig': {
-      drawContactShadow(ctx, x, y, 21, 11);
-      drawIsoBox(ctx, x, y, 38, 18, 13, '#CFE8DF', '#86B3A3', '#A7CEBF');
-      drawIsoBox(ctx, x, y - 13, 18, 6, 12, isRoomBusy ? '#34D399' : '#94A3B8', '#1E293B', '#334155');
+      drawContactShadow(ctx, x, y, 22, 11);
+      drawIsoBox(ctx, x, y, 40, 20, 13, '#CFE8DF', '#86B3A3', '#A7CEBF');
+      const scr = isRoomBusy ? '#34D399' : '#94A3B8';
+      drawIsoBox(ctx, x - 5, y - 13, 15, 5, 11, scr, '#1E293B', '#334155');
+      drawIsoBox(ctx, x + 9, y - 8, 12, 5, 10, isRoomBusy ? '#FBBF24' : '#64748B', '#1E293B', '#334155');
+      drawSwivelChair(ctx, x - 6, y + 10, '#2F6653');
       break;
     }
     case 'arcade': {
@@ -728,7 +725,7 @@ export function renderFurnitureItem(
     case 'cat_bed': {
       ctx.fillStyle = '#F2CC8F';
       ctx.beginPath();
-      ctx.ellipse(x, y + 6, 12, 7, 0, 0, Math.PI * 2);
+      ctx.ellipse(x, y + 6, 13, 7.5, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = '#D49B4B';
       ctx.lineWidth = 2;
@@ -736,16 +733,22 @@ export function renderFurnitureItem(
       break;
     }
   }
+  ctx.restore();
+}
+
+export function getStudioPetPosition(nowMs: number, reducedMotion: boolean): { tx: number; ty: number } {
+  const patrol = reducedMotion ? 0 : Math.sin(nowMs * 0.0008) * 0.7;
+  return { tx: 14.0 + patrol, ty: 29.0 };
 }
 
 export function renderStudioPet(
   ctx: CanvasRenderingContext2D,
+  petPos: { tx: number; ty: number },
   nowMs: number,
   reducedMotion: boolean,
 ): void {
   const bob = reducedMotion ? 0 : Math.sin(nowMs * 0.004) * 1.5;
-  const patrol = reducedMotion ? 0 : Math.sin(nowMs * 0.0008) * 0.9;
-  const pos = tileToScreen(27.5 + patrol, 26.2);
+  const pos = tileToScreen(petPos.tx, petPos.ty);
   const x = pos.x;
   const y = pos.y + bob;
 

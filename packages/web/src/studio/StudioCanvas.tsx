@@ -2,21 +2,22 @@ import React, { useEffect, useRef } from 'react';
 import type { AgentInstance, AgentWorkState, AvatarAppearance, DepartmentId, RosterEmployee, StudioSnapshot } from '@studio/shared';
 import {
   FURNITURE,
-  GLASS_PARTITIONS,
-  ROOMS,
   SEAT_ANCHORS,
+  WORLD_BOUNDS,
   buildBlockedSet,
+  expandGlassPartitions,
   tileToScreen,
 } from './iso-map.js';
-import { findPath, type GridStep } from './pathfinding.js';
+import { findNearestWalkable, findPath, type GridStep } from './pathfinding.js';
 import {
+  getStudioPetPosition,
   renderFurnitureItem,
-  renderGlassPartitionSegment,
+  renderGlassTileSegment,
   renderRoomLabels,
   renderStudioFloor,
   renderStudioPet,
 } from './room-renderer.js';
-import { renderChibiCharacter } from './chibi-renderer.js';
+import { renderCharacterOverlay, renderChibiCharacter } from './chibi-renderer.js';
 import {
   createWeatherParticles,
   getAtmosphereOverlay,
@@ -42,6 +43,9 @@ interface ActorRuntime {
   workState: AgentWorkState;
   department: DepartmentId;
   isLiveBound: boolean;
+  wantLounge: boolean;
+  seatId: string | null;
+  phaseOffsetMs: number;
   isDemo: boolean;
   parentId: string | null;
   stepProgress: { completed: number; total: number } | null;
@@ -74,29 +78,64 @@ const DEFAULT_OVERFLOW_APPEARANCE: AvatarAppearance = {
 };
 
 const BLOCKED_SET = buildBlockedSet();
+const GLASS_SEGMENTS = expandGlassPartitions();
+
+function hashStringToMs(input: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return Math.abs(hash) % 19200;
+}
+
+function fitCameraToViewport(
+  viewW: number,
+  viewH: number,
+  isDemo: boolean,
+): { x: number; y: number; zoom: number } {
+  const safeLeftRight = viewW < 640 ? 16 : 36;
+  const topPad = (viewW < 860 ? 112 : 94) + (isDemo ? 38 : 0);
+  const bottomPad = viewW < 860 ? 82 : 76;
+  const availW = Math.max(180, viewW - safeLeftRight);
+  const availH = Math.max(180, viewH - topPad - bottomPad);
+
+  const zoom = Math.max(
+    0.26,
+    Math.min(1.12, Math.min(availW / WORLD_BOUNDS.width, availH / WORLD_BOUNDS.height)),
+  );
+  const x = -WORLD_BOUNDS.centerX * zoom;
+  const y = (topPad - bottomPad) * 0.5 - WORLD_BOUNDS.centerY * zoom;
+  return { x, y, zoom };
+}
 
 function pickSeatForActor(
   department: DepartmentId,
-  workState: AgentWorkState,
-  isLiveBound: boolean,
+  wantLounge: boolean,
   usedSeats: Set<string>,
+  usedCoords: Set<string>,
   seedIndex: number,
-): { tx: number; ty: number } {
-  const wantLounge = !isLiveBound && workState === 'idle';
+): { seatId: string | null; tx: number; ty: number } {
   const targetRoom = wantLounge ? 'lounge' : department;
   const roomSeats = SEAT_ANCHORS.filter((s) => s.roomId === targetRoom);
   const pool = roomSeats.length > 0 ? roomSeats : SEAT_ANCHORS.filter((s) => s.roomId === 'hq');
 
   for (const seat of pool) {
-    if (!usedSeats.has(seat.id)) {
+    const coordKey = `${seat.tx},${seat.ty}`;
+    if (!usedSeats.has(seat.id) && !usedCoords.has(coordKey)) {
       usedSeats.add(seat.id);
-      return { tx: seat.tx, ty: seat.ty };
+      usedCoords.add(coordKey);
+      return { seatId: seat.id, tx: seat.tx, ty: seat.ty };
     }
   }
-  const fallback = pool[seedIndex % pool.length];
-  const jitterX = ((seedIndex % 3) - 1) * 0.8;
-  const jitterY = ((Math.floor(seedIndex / 3) % 2) - 0.5) * 0.8;
-  return { tx: fallback.tx + jitterX, ty: fallback.ty + jitterY };
+
+  const base = pool[seedIndex % pool.length];
+  const fallback = findNearestWalkable(base.tx + 1, base.ty, BLOCKED_SET) ?? {
+    tx: base.tx,
+    ty: base.ty,
+  };
+  usedCoords.add(`${fallback.tx},${fallback.ty}`);
+  return { seatId: null, tx: fallback.tx, ty: fallback.ty };
 }
 
 export const StudioCanvas: React.FC<StudioCanvasProps> = ({
@@ -109,10 +148,21 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
   const snapshotRef = useRef(snapshot);
   const selectedRef = useRef(selected);
   const actorsRef = useRef<Map<string, ActorRuntime>>(new Map());
-  const cameraRef = useRef({ x: -20, y: -325, zoom: 0.88 });
-  const dragRef = useRef<{ active: boolean; moved: boolean; startX: number; startY: number; camX: number; camY: number }>({
+  const cameraRef = useRef({ x: -120, y: -330, zoom: 0.78 });
+  const hasFittedInitialRef = useRef(false);
+  const resizeFnRef = useRef<(() => void) | null>(null);
+  const dragRef = useRef<{
+    active: boolean;
+    moved: boolean;
+    pointerId: number | null;
+    startX: number;
+    startY: number;
+    camX: number;
+    camY: number;
+  }>({
     active: false,
     moved: false,
+    pointerId: null,
     startX: 0,
     startY: 0,
     camX: 0,
@@ -125,28 +175,42 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
   snapshotRef.current = snapshot;
   selectedRef.current = selected;
 
-  // Reset camera centered on studio when requested
+  // Auto-fit camera to viewport whenever explicitly reset
   useEffect(() => {
-    cameraRef.current = { x: -20, y: -325, zoom: 0.88 };
+    const canvas = canvasRef.current;
+    if (!canvas || canvas.clientWidth < 10 || canvas.clientHeight < 10) return;
+    cameraRef.current = fitCameraToViewport(
+      canvas.clientWidth,
+      canvas.clientHeight,
+      snapshotRef.current.isDemo,
+    );
   }, [resetCameraSeq]);
 
-  // Trigger celebratory confetti when real task completes
+  // Re-run canvas resize immediately if lowPerformanceMode (DPR cap) changes
+  useEffect(() => {
+    resizeFnRef.current?.();
+  }, [snapshot.settings.lowPerformanceMode]);
+
+  // Trigger celebratory confetti when real task completes (uses CSS pixels to match ctx DPR transform)
   useEffect(() => {
     if (snapshot.celebrationTrigger > prevCelebrationRef.current) {
       prevCelebrationRef.current = snapshot.celebrationTrigger;
       const canvas = canvasRef.current;
       if (canvas && !snapshot.settings.reducedMotion) {
-        confettiRef.current.push(...spawnCelebrationConfetti(canvas.width / 2, canvas.height / 3));
+        confettiRef.current.push(
+          ...spawnCelebrationConfetti(canvas.clientWidth / 2, canvas.clientHeight / 3),
+        );
         studioAudio.playTone('success');
       }
     }
   }, [snapshot.celebrationTrigger, snapshot.settings.reducedMotion]);
 
-  // Reconcile actors from snapshot roster + active overflow agents
+  // Reconcile actors from snapshot roster + active overflow agents without hijacking ongoing lounge strolls
   useEffect(() => {
     const map = actorsRef.current;
     const nextKeys = new Set<string>();
     const usedSeats = new Set<string>();
+    const usedCoords = new Set<string>();
     const agentById = new Map<string, AgentInstance>();
     for (const a of snapshot.agents) {
       agentById.set(a.id, a);
@@ -155,6 +219,20 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     const maxChars = snapshot.settings.lowPerformanceMode
       ? Math.min(10, snapshot.settings.maxVisibleAgents)
       : snapshot.settings.maxVisibleAgents;
+
+    // Reserve seats/coords of existing idle employees who are already wandering inside the lounge
+    for (const emp of snapshot.roster) {
+      const key = `roster:${emp.id}`;
+      const existing = map.get(key);
+      const boundAgent = emp.boundAgentId ? agentById.get(emp.boundAgentId) : undefined;
+      const isLiveBound = Boolean(boundAgent && (boundAgent.isLive || boundAgent.workState !== 'idle'));
+      const workState: AgentWorkState = boundAgent ? boundAgent.workState : 'idle';
+      const wantLounge = !isLiveBound && workState === 'idle';
+      if (existing && existing.wantLounge && wantLounge) {
+        if (existing.seatId) usedSeats.add(existing.seatId);
+        usedCoords.add(`${Math.round(existing.targetTx)},${Math.round(existing.targetTy)}`);
+      }
+    }
 
     let count = 0;
 
@@ -169,10 +247,11 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
       const isLiveBound = Boolean(boundAgent && (boundAgent.isLive || boundAgent.workState !== 'idle'));
       const workState: AgentWorkState = boundAgent ? boundAgent.workState : 'idle';
       const dept: DepartmentId = boundAgent ? boundAgent.department : emp.department;
+      const wantLounge = !isLiveBound && workState === 'idle';
 
-      const seat = pickSeatForActor(dept, workState, isLiveBound, usedSeats, idx);
       const existing = map.get(key);
       if (!existing) {
+        const seat = pickSeatForActor(dept, wantLounge, usedSeats, usedCoords, idx);
         const scr = tileToScreen(seat.tx, seat.ty);
         map.set(key, {
           key,
@@ -183,6 +262,9 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           workState,
           department: dept,
           isLiveBound,
+          wantLounge,
+          seatId: seat.seatId,
+          phaseOffsetMs: hashStringToMs(key),
           isDemo: snapshot.isDemo,
           parentId: boundAgent?.parentId ?? null,
           stepProgress: boundAgent?.stepProgress ?? null,
@@ -194,41 +276,48 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           screenX: scr.x,
           screenY: scr.y,
           facingLeft: false,
-          nextWanderAt: Date.now() + 4000 + idx * 900,
+          nextWanderAt: Date.now() + 3500 + idx * 1100,
         });
       } else {
+        const mustRepathRoom =
+          existing.wantLounge !== wantLounge || (!wantLounge && existing.department !== dept);
         existing.agentId = boundAgent?.id ?? null;
         existing.name = emp.name;
         existing.appearance = emp.appearance;
         existing.workState = workState;
         existing.department = dept;
         existing.isLiveBound = isLiveBound;
+        existing.wantLounge = wantLounge;
         existing.isDemo = snapshot.isDemo;
         existing.parentId = boundAgent?.parentId ?? null;
         existing.stepProgress = boundAgent?.stepProgress ?? null;
-        if (
-          Math.abs(existing.targetTx - seat.tx) > 1.2 ||
-          Math.abs(existing.targetTy - seat.ty) > 1.2
-        ) {
-          existing.targetTx = seat.tx;
-          existing.targetTy = seat.ty;
-          existing.path = findPath({ tx: existing.tx, ty: existing.ty }, seat, BLOCKED_SET);
+
+        if (mustRepathRoom) {
+          const seat = pickSeatForActor(dept, wantLounge, usedSeats, usedCoords, idx);
+          existing.seatId = seat.seatId;
+          const nextPath = findPath({ tx: existing.tx, ty: existing.ty }, seat, BLOCKED_SET);
+          if (nextPath.length > 0 || (Math.round(existing.tx) === seat.tx && Math.round(existing.ty) === seat.ty)) {
+            existing.targetTx = seat.tx;
+            existing.targetTy = seat.ty;
+            existing.path = nextPath;
+          }
+        } else if (!wantLounge && existing.seatId) {
+          usedSeats.add(existing.seatId);
+          usedCoords.add(`${Math.round(existing.targetTx)},${Math.round(existing.targetTy)}`);
         }
       }
     });
 
     // 2. Overflow live subagents beyond permanent roster seats
-    const overflowAgents = snapshot.agents.filter(
-      (a) => a.isLive && !a.rosterEmployeeId,
-    );
+    const overflowAgents = snapshot.agents.filter((a) => a.isLive && !a.rosterEmployeeId);
     overflowAgents.forEach((ag, idx) => {
       if (count >= maxChars) return;
       count += 1;
       const key = `agent:${ag.id}`;
       nextKeys.add(key);
-      const seat = pickSeatForActor(ag.department, ag.workState, true, usedSeats, idx + 10);
       const existing = map.get(key);
       if (!existing) {
+        const seat = pickSeatForActor(ag.department, false, usedSeats, usedCoords, idx + 10);
         const scr = tileToScreen(seat.tx, seat.ty);
         map.set(key, {
           key,
@@ -239,6 +328,9 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           workState: ag.workState,
           department: ag.department,
           isLiveBound: true,
+          wantLounge: false,
+          seatId: seat.seatId,
+          phaseOffsetMs: hashStringToMs(key),
           isDemo: ag.isDemo,
           parentId: ag.parentId,
           stepProgress: ag.stepProgress ?? null,
@@ -253,15 +345,24 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           nextWanderAt: Date.now() + 999999,
         });
       } else {
+        const deptChanged = existing.department !== ag.department;
         existing.name = ag.displayName;
         existing.workState = ag.workState;
         existing.department = ag.department;
         existing.parentId = ag.parentId;
         existing.stepProgress = ag.stepProgress ?? null;
-        if (Math.abs(existing.targetTx - seat.tx) > 1.2 || Math.abs(existing.targetTy - seat.ty) > 1.2) {
-          existing.targetTx = seat.tx;
-          existing.targetTy = seat.ty;
-          existing.path = findPath({ tx: existing.tx, ty: existing.ty }, seat, BLOCKED_SET);
+        if (deptChanged) {
+          const seat = pickSeatForActor(ag.department, false, usedSeats, usedCoords, idx + 10);
+          existing.seatId = seat.seatId;
+          const nextPath = findPath({ tx: existing.tx, ty: existing.ty }, seat, BLOCKED_SET);
+          if (nextPath.length > 0) {
+            existing.targetTx = seat.tx;
+            existing.targetTy = seat.ty;
+            existing.path = nextPath;
+          }
+        } else {
+          if (existing.seatId) usedSeats.add(existing.seatId);
+          usedCoords.add(`${Math.round(existing.targetTx)},${Math.round(existing.targetTy)}`);
         }
       }
     });
@@ -284,16 +385,31 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     let lastDraw = 0;
 
     const resize = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, snapshotRef.current.settings.lowPerformanceMode ? 1 : 2);
+      const dpr = Math.min(
+        window.devicePixelRatio || 1,
+        snapshotRef.current.settings.lowPerformanceMode ? 1 : 2,
+      );
       const rect = canvas.getBoundingClientRect();
+      if (rect.width < 1 || rect.height < 1) return;
       canvas.width = Math.max(1, Math.floor(rect.width * dpr));
       canvas.height = Math.max(1, Math.floor(rect.height * dpr));
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       weatherRef.current = createWeatherParticles(38, rect.width, rect.height);
+      if (!hasFittedInitialRef.current) {
+        hasFittedInitialRef.current = true;
+        cameraRef.current = fitCameraToViewport(
+          rect.width,
+          rect.height,
+          snapshotRef.current.isDemo,
+        );
+      }
     };
+    resizeFnRef.current = resize;
 
     resize();
     window.addEventListener('resize', resize);
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => resize()) : null;
+    ro?.observe(canvas);
 
     const tick = (nowMs: number) => {
       rafId = requestAnimationFrame(tick);
@@ -315,17 +431,39 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, viewW, viewH);
 
-      // Update local actor movement (A* pathing + idle lounge wander)
+      // Update local actor movement (strict cardinal A* pathing + non-overlapping discrete lounge strolls)
       const clockNow = Date.now();
+      const loungeSeats = SEAT_ANCHORS.filter((s) => s.roomId === 'lounge');
       for (const actor of actorsRef.current.values()) {
-        if (!actor.isLiveBound && actor.workState === 'idle' && !snap.settings.reducedMotion && clockNow > actor.nextWanderAt) {
-          actor.nextWanderAt = clockNow + 6000 + Math.random() * 6000;
-          const loungeSeats = SEAT_ANCHORS.filter((s) => s.roomId === 'lounge');
-          const pick = loungeSeats[Math.floor(Math.random() * loungeSeats.length)];
-          if (pick) {
-            actor.targetTx = pick.tx + (Math.random() - 0.5) * 1.4;
-            actor.targetTy = pick.ty + (Math.random() - 0.5) * 1.0;
-            actor.path = findPath({ tx: actor.tx, ty: actor.ty }, { tx: actor.targetTx, ty: actor.targetTy }, BLOCKED_SET);
+        if (
+          actor.wantLounge &&
+          actor.path.length === 0 &&
+          !snap.settings.reducedMotion &&
+          clockNow > actor.nextWanderAt
+        ) {
+          actor.nextWanderAt = clockNow + 6500 + Math.random() * 6500;
+          const freeCandidates = loungeSeats.filter((seat) => {
+            for (const other of actorsRef.current.values()) {
+              if (other.key === actor.key) continue;
+              const dist =
+                Math.abs(other.targetTx - seat.tx) + Math.abs(other.targetTy - seat.ty);
+              if (dist <= 1) return false;
+            }
+            return true;
+          });
+          if (freeCandidates.length > 0) {
+            const pick = freeCandidates[Math.floor(Math.random() * freeCandidates.length)];
+            const nextPath = findPath(
+              { tx: actor.tx, ty: actor.ty },
+              { tx: pick.tx, ty: pick.ty },
+              BLOCKED_SET,
+            );
+            if (nextPath.length > 0) {
+              actor.seatId = pick.id;
+              actor.targetTx = pick.tx;
+              actor.targetTy = pick.ty;
+              actor.path = nextPath;
+            }
           }
         }
 
@@ -335,7 +473,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           const dy = next.ty - actor.ty;
           const dist = Math.hypot(dx, dy);
           const speed = snap.settings.reducedMotion ? 16 : 3.2;
-          if (dist < speed * dt) {
+          if (dist <= speed * dt) {
             actor.tx = next.tx;
             actor.ty = next.ty;
             actor.path.shift();
@@ -343,16 +481,13 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
             actor.tx += (dx / dist) * speed * dt;
             actor.ty += (dy / dist) * speed * dt;
           }
-        } else {
-          const dx = actor.targetTx - actor.tx;
-          const dy = actor.targetTy - actor.ty;
-          if (Math.hypot(dx, dy) > 0.05) {
-            actor.tx += dx * Math.min(1, dt * 6);
-            actor.ty += dy * Math.min(1, dt * 6);
-          }
+        } else if (!actor.wantLounge) {
+          // Gently orient seated workers toward their workstation monitor
+          actor.facingLeft = false;
         }
+
         const scr = tileToScreen(actor.tx, actor.ty);
-        if (Math.abs(scr.x - actor.screenX) > 0.25) {
+        if (actor.path.length > 0 && Math.abs(scr.x - actor.screenX) > 0.25) {
           actor.facingLeft = scr.x < actor.screenX;
         }
         actor.screenX = scr.x;
@@ -370,58 +505,44 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         if (ag.isLive) busyRooms.add(ag.department);
       }
 
-      renderStudioFloor(ctx, snap.settings.officeTheme, snap.settings.dayNightMode, snap.settings.showDecorProps, busyRooms, nowMs);
+      // Pass 1: Floor planks, woven rugs, back walls & floor-level department plaques
+      renderStudioFloor(
+        ctx,
+        snap.settings.officeTheme,
+        snap.settings.dayNightMode,
+        snap.settings.showDecorProps,
+        busyRooms,
+        nowMs,
+      );
+      renderRoomLabels(ctx, busyRooms);
 
-      // Depth-sorted furniture + glass partitions + characters + pet
+      // Pass 2: Depth-sorted 1-tile glass partitions, furniture, actor bodies & patrolling studio pet
       type Renderable =
         | { kind: 'furn'; depth: number; item: (typeof FURNITURE)[number] }
-        | { kind: 'glass'; depth: number; seg: (typeof GLASS_PARTITIONS)[number] }
+        | { kind: 'glass'; depth: number; seg: (typeof GLASS_SEGMENTS)[number] }
         | { kind: 'actor'; depth: number; actor: ActorRuntime }
-        | { kind: 'pet'; depth: number };
+        | { kind: 'pet'; depth: number; petPos: { tx: number; ty: number } };
 
       const queue: Renderable[] = [];
       for (const f of FURNITURE) {
-        queue.push({ kind: 'furn', depth: f.tx + f.ty, item: f });
+        queue.push({ kind: 'furn', depth: f.tx + f.ty + 1.0, item: f });
       }
       if (snap.settings.showDecorProps) {
-        for (const g of GLASS_PARTITIONS) {
-          queue.push({ kind: 'glass', depth: (g.x1 + g.x2) * 0.5 + (g.y1 + g.y2) * 0.5 - 0.25, seg: g });
+        for (const seg of GLASS_SEGMENTS) {
+          queue.push({ kind: 'glass', depth: seg.depth, seg });
         }
       }
-      for (const actor of actorsRef.current.values()) {
-        queue.push({ kind: 'actor', depth: actor.tx + actor.ty + 0.15, actor });
+      const sortedActors: ActorRuntime[] = Array.from(actorsRef.current.values()).sort(
+        (a, b) => a.tx + a.ty - (b.tx + b.ty),
+      );
+      for (const actor of sortedActors) {
+        queue.push({ kind: 'actor', depth: actor.tx + actor.ty + 1.08, actor });
       }
       if (snap.settings.showPet && snap.settings.showDecorProps) {
-        queue.push({ kind: 'pet', depth: 27.5 + 26.2 });
+        const petPos = getStudioPetPosition(nowMs, snap.settings.reducedMotion);
+        queue.push({ kind: 'pet', depth: petPos.tx + petPos.ty + 1.04, petPos });
       }
       queue.sort((a, b) => a.depth - b.depth);
-
-      // Draw parent -> child collaboration arcs for active subagents
-      const actorByAgentId = new Map<string, ActorRuntime>();
-      for (const a of actorsRef.current.values()) {
-        if (a.agentId) actorByAgentId.set(a.agentId, a);
-      }
-      ctx.save();
-      ctx.setLineDash([5, 4]);
-      ctx.strokeStyle = 'rgba(224, 122, 95, 0.65)';
-      ctx.lineWidth = 2;
-      for (const actor of actorsRef.current.values()) {
-        if (actor.isLiveBound && actor.parentId) {
-          const parentActor = actorByAgentId.get(actor.parentId);
-          if (parentActor) {
-            ctx.beginPath();
-            ctx.moveTo(parentActor.screenX, parentActor.screenY - 18);
-            ctx.quadraticCurveTo(
-              (parentActor.screenX + actor.screenX) / 2,
-              Math.min(parentActor.screenY, actor.screenY) - 55,
-              actor.screenX,
-              actor.screenY - 18,
-            );
-            ctx.stroke();
-          }
-        }
-      }
-      ctx.restore();
 
       const sel = selectedRef.current;
       for (const node of queue) {
@@ -434,9 +555,9 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
             nowMs,
           );
         } else if (node.kind === 'glass') {
-          renderGlassPartitionSegment(ctx, node.seg);
+          renderGlassTileSegment(ctx, node.seg);
         } else if (node.kind === 'pet') {
-          renderStudioPet(ctx, nowMs, snap.settings.reducedMotion);
+          renderStudioPet(ctx, node.petPos, nowMs, snap.settings.reducedMotion);
         } else {
           const a = node.actor;
           const isSel = Boolean(
@@ -460,11 +581,77 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
             nowMs,
             reducedMotion: snap.settings.reducedMotion,
             isDemo: a.isDemo,
+            phaseOffsetMs: a.phaseOffsetMs,
+            skipOverlay: true,
           });
         }
       }
 
-      renderRoomLabels(ctx, busyRooms);
+      // Pass 3: Post-depth overlay — collaboration arcs, overhead status badges & de-overlapped nameplates
+      const actorByAgentId = new Map<string, ActorRuntime>();
+      for (const a of sortedActors) {
+        if (a.agentId) actorByAgentId.set(a.agentId, a);
+      }
+      ctx.save();
+      ctx.setLineDash([5, 4]);
+      ctx.strokeStyle = 'rgba(224, 122, 95, 0.7)';
+      ctx.lineWidth = 2;
+      for (const actor of sortedActors) {
+        if (actor.isLiveBound && actor.parentId) {
+          const parentActor = actorByAgentId.get(actor.parentId);
+          if (parentActor) {
+            ctx.beginPath();
+            ctx.moveTo(parentActor.screenX, parentActor.screenY - 22);
+            ctx.quadraticCurveTo(
+              (parentActor.screenX + actor.screenX) / 2,
+              Math.min(parentActor.screenY, actor.screenY) - 56,
+              actor.screenX,
+              actor.screenY - 22,
+            );
+            ctx.stroke();
+          }
+        }
+      }
+      ctx.restore();
+
+      const placedLabels: Array<{ x: number; y: number }> = [];
+      for (const a of sortedActors) {
+        const isSel = Boolean(
+          sel &&
+            ((sel.agentId && sel.agentId === a.agentId) ||
+              (sel.rosterId && sel.rosterId === a.rosterId)),
+        );
+        let labelOffsetY = 0;
+        for (const prev of placedLabels) {
+          if (
+            Math.abs(a.screenX - prev.x) < 56 &&
+            Math.abs(a.screenY + labelOffsetY - prev.y) < 17
+          ) {
+            labelOffsetY += 16;
+          }
+        }
+        placedLabels.push({ x: a.screenX, y: a.screenY + labelOffsetY });
+
+        renderCharacterOverlay(ctx, {
+          x: a.screenX,
+          y: a.screenY,
+          name: a.name,
+          appearance: a.appearance,
+          avatarStyle: snap.settings.avatarStyle,
+          facingLeft: a.facingLeft,
+          isTopExecutive: a.rosterId === 'emp-gm',
+          stepProgress: a.stepProgress,
+          workState: a.workState,
+          isLiveBound: a.isLiveBound,
+          isSelected: isSel,
+          isWalking: a.path.length > 0,
+          nowMs,
+          reducedMotion: snap.settings.reducedMotion,
+          isDemo: a.isDemo,
+          phaseOffsetMs: a.phaseOffsetMs,
+          labelOffsetY,
+        });
+      }
 
       ctx.restore();
 
@@ -487,14 +674,17 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     return () => {
       cancelAnimationFrame(rafId);
       window.removeEventListener('resize', resize);
+      ro?.disconnect();
     };
   }, []);
 
-  // Mouse pan / zoom / click hit-testing
-  const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+  // Pointer pan / cursor-centered zoom / reverse-depth bbox hit-testing
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    e.currentTarget.setPointerCapture?.(e.pointerId);
     dragRef.current = {
       active: true,
       moved: false,
+      pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
       camX: cameraRef.current.x,
@@ -502,8 +692,8 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     };
   };
 
-  const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (!dragRef.current.active) return;
+  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!dragRef.current.active || dragRef.current.pointerId !== e.pointerId) return;
     const dx = e.clientX - dragRef.current.startX;
     const dy = e.clientY - dragRef.current.startY;
     if (Math.hypot(dx, dy) > 4) {
@@ -513,9 +703,11 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     }
   };
 
-  const handleMouseUp = (e: React.MouseEvent<HTMLCanvasElement>) => {
+  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (dragRef.current.pointerId !== null && dragRef.current.pointerId !== e.pointerId) return;
     const wasMoved = dragRef.current.moved;
     dragRef.current.active = false;
+    dragRef.current.pointerId = null;
     if (wasMoved) return;
 
     const canvas = canvasRef.current;
@@ -525,42 +717,58 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     const worldX = (e.clientX - rect.left - rect.width / 2 - cam.x) / cam.zoom;
     const worldY = (e.clientY - rect.top - rect.height / 2 - cam.y) / cam.zoom;
 
-    let closest: ActorRuntime | null = null;
-    let bestDist = 38;
-    for (const actor of actorsRef.current.values()) {
-      const d = Math.hypot(worldX - actor.screenX, worldY - (actor.screenY - 22));
-      if (d < bestDist) {
-        bestDist = d;
-        closest = actor;
+    // Hit-test in reverse depth order (front-most sprite wins) across full sprite + nameplate bounds
+    const frontToBack = Array.from(actorsRef.current.values()).sort(
+      (a, b) => b.tx + b.ty - (a.tx + a.ty),
+    );
+    let hit: ActorRuntime | null = null;
+    for (const actor of frontToBack) {
+      if (
+        worldX >= actor.screenX - 30 &&
+        worldX <= actor.screenX + 30 &&
+        worldY >= actor.screenY - 64 &&
+        worldY <= actor.screenY + 34
+      ) {
+        hit = actor;
+        break;
       }
     }
 
-    if (closest) {
+    if (hit) {
       studioAudio.playTone('click');
-      onSelect({ rosterId: closest.rosterId, agentId: closest.agentId });
+      onSelect({ rosterId: hit.rosterId, agentId: hit.agentId });
     } else {
       onSelect(null);
     }
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
     const factor = e.deltaY > 0 ? 0.92 : 1.08;
-    const nextZoom = Math.max(0.45, Math.min(2.1, cameraRef.current.zoom * factor));
+    const prevZoom = cameraRef.current.zoom;
+    const nextZoom = Math.max(0.26, Math.min(2.1, prevZoom * factor));
+    if (canvas && nextZoom !== prevZoom) {
+      const rect = canvas.getBoundingClientRect();
+      const offsetX = e.clientX - rect.left - rect.width / 2;
+      const offsetY = e.clientY - rect.top - rect.height / 2;
+      const scale = nextZoom / prevZoom;
+      cameraRef.current.x = offsetX - (offsetX - cameraRef.current.x) * scale;
+      cameraRef.current.y = offsetY - (offsetY - cameraRef.current.y) * scale;
+    }
     cameraRef.current.zoom = nextZoom;
   };
-
-  // Expose room list ref sanity check
-  void ROOMS;
 
   return (
     <canvas
       ref={canvasRef}
       className="studio-canvas"
-      onMouseDown={handleMouseDown}
-      onMouseMove={handleMouseMove}
-      onMouseUp={handleMouseUp}
-      onMouseLeave={() => {
+      style={{ touchAction: 'none' }}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={() => {
         dragRef.current.active = false;
+        dragRef.current.pointerId = null;
       }}
       onWheel={handleWheel}
     />

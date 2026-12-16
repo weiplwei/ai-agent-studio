@@ -118,7 +118,8 @@ export const CustomizeModal: React.FC<CustomizeModalProps> = ({
                       {label}
                     </button>
                   ))}
-
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14, alignItems: 'center', marginTop: 10 }}>
                   <label style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                     <input
                       type="checkbox"
@@ -217,11 +218,12 @@ export const CustomizeModal: React.FC<CustomizeModalProps> = ({
                           </div>
                         )}
 
-                        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                        <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 'auto' }}>
+                          <span style={{ fontSize: 11, color: 'var(--ink-muted)', whiteSpace: 'nowrap' }}>换装：</span>
                           <select
                             className="cozy-select"
                             aria-label={`${emp.name} 角色服饰`}
-                            style={{ flex: 1, fontSize: 11, padding: '4px 6px' }}
+                            style={{ flex: 1, fontSize: 11, padding: '4px 6px', minWidth: 0 }}
                             value={currentSkin}
                             onChange={(e) =>
                               void onCustomizeRoster(emp.id, {

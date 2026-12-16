@@ -17,7 +17,11 @@ export interface ChibiDrawParams {
   nowMs: number;
   reducedMotion: boolean;
   isDemo: boolean;
+  phaseOffsetMs?: number;
+  skipOverlay?: boolean;
 }
+
+const CROSSPET_SPRITE_HEIGHT = 60;
 
 export function renderChibiCharacter(ctx: CanvasRenderingContext2D, p: ChibiDrawParams): void {
   const {
@@ -36,7 +40,15 @@ export function renderChibiCharacter(ctx: CanvasRenderingContext2D, p: ChibiDraw
 
   if (avatarStyle === 'crosspet') {
     const charId = appearance.crosspetId ?? 'doubao';
-    const pose = resolveCrossPetPose(workState, isWalking, isLiveBound, nowMs, reducedMotion, charId);
+    const pose = resolveCrossPetPose(
+      workState,
+      isWalking,
+      isLiveBound,
+      nowMs,
+      reducedMotion,
+      charId,
+      p.phaseOffsetMs ?? 0,
+    );
     const sprite = getCrossPetImage(charId, pose);
     if (sprite) {
       renderCrossPetSprite(ctx, p, sprite, facingLeft);
@@ -141,8 +153,9 @@ export function renderChibiCharacter(ctx: CanvasRenderingContext2D, p: ChibiDraw
   ctx.ellipse(x + 7.5, headY + 3.5, 2.8, 1.8, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Expressive eyes (blink periodically)
-  const isBlinking = !reducedMotion && Math.floor(nowMs / 150) % 27 === 0;
+  // Expressive eyes (blink asynchronously using per-character phase)
+  const phase = p.phaseOffsetMs ?? 0;
+  const isBlinking = !reducedMotion && Math.floor((nowMs + phase) / 150) % 27 === 0;
   ctx.fillStyle = '#2B211B';
   if (workState === 'error') {
     ctx.strokeStyle = '#9E2A2B';
@@ -155,7 +168,7 @@ export function renderChibiCharacter(ctx: CanvasRenderingContext2D, p: ChibiDraw
     ctx.lineTo(x + 3, headY + 1.5);
     ctx.lineTo(x + 6, headY + 4);
     ctx.stroke();
-  } else if (isBlinking || (workState === 'idle' && !isLiveBound && Math.floor(nowMs / 1000) % 9 === 0)) {
+  } else if (isBlinking || (workState === 'idle' && !isLiveBound && Math.floor((nowMs + phase) / 1000) % 9 === 0)) {
     ctx.strokeStyle = '#2B211B';
     ctx.lineWidth = 1.6;
     ctx.beginPath();
@@ -249,8 +262,53 @@ export function renderChibiCharacter(ctx: CanvasRenderingContext2D, p: ChibiDraw
     ctx.stroke();
   }
 
-  renderOverheadBadge(ctx, x, headY - 24, workState, isLiveBound, nowMs, reducedMotion);
-  renderNamePill(ctx, x, y, p.name, isLiveBound, isSelected, p.isTopExecutive);
+  if (!p.skipOverlay) {
+    renderOverheadBadge(ctx, x, headY - 24, workState, isLiveBound, nowMs, reducedMotion, p.stepProgress);
+    renderNamePill(ctx, x, y, p.name, isLiveBound, isSelected, p.isTopExecutive);
+  }
+  ctx.restore();
+}
+
+export function renderCharacterOverlay(
+  ctx: CanvasRenderingContext2D,
+  p: ChibiDrawParams & { labelOffsetY?: number },
+): void {
+  const {
+    x,
+    y,
+    avatarStyle = 'crosspet',
+    workState,
+    isLiveBound,
+    isSelected,
+    isWalking,
+    nowMs,
+    reducedMotion,
+    phaseOffsetMs = 0,
+    labelOffsetY = 0,
+  } = p;
+
+  const isCrossPet = avatarStyle === 'crosspet' && Boolean(getCrossPetImage(p.appearance.crosspetId ?? 'doubao', 'idle'));
+  const bounce = reducedMotion
+    ? 0
+    : isWalking
+      ? Math.abs(Math.sin(nowMs * 0.015)) * (isCrossPet ? -3.5 : -4.5)
+      : isCrossPet
+        ? Math.sin(nowMs * 0.004) * 1.1
+        : workState === 'coding' || workState === 'testing'
+          ? Math.sin(nowMs * 0.02) * 1.2
+          : Math.sin(nowMs * 0.004) * 1;
+
+  ctx.save();
+  if (isCrossPet && !isLiveBound && workState === 'idle' && !reducedMotion && Math.floor((nowMs + phaseOffsetMs) / 1600) % 12 === 11) {
+    const zFloat = ((nowMs + phaseOffsetMs) * 0.02) % 14;
+    ctx.font = '700 10px sans-serif';
+    ctx.fillStyle = 'rgba(92, 118, 141, 0.85)';
+    ctx.fillText('Zzz', x + 15, y - CROSSPET_SPRITE_HEIGHT + 12 - zFloat);
+  }
+
+  const badgeY = isCrossPet ? y - CROSSPET_SPRITE_HEIGHT - 4 + bounce : y + bounce - 47;
+  renderOverheadBadge(ctx, x, badgeY, workState, isLiveBound, nowMs, reducedMotion, p.stepProgress);
+  renderNamePill(ctx, x, (isCrossPet ? y + 2 : y) + labelOffsetY, p.name, isLiveBound, isSelected, p.isTopExecutive, p.isDemo);
   ctx.restore();
 }
 
@@ -264,10 +322,10 @@ function renderCrossPetSprite(
   const bounce = reducedMotion
     ? 0
     : isWalking
-      ? Math.abs(Math.sin(nowMs * 0.015)) * -4
-      : Math.sin(nowMs * 0.004) * 1.2;
+      ? Math.abs(Math.sin(nowMs * 0.015)) * -3.5
+      : Math.sin(nowMs * 0.004) * 1.1;
 
-  const targetH = 74;
+  const targetH = CROSSPET_SPRITE_HEIGHT;
   const ratio = sprite.naturalWidth / Math.max(1, sprite.naturalHeight);
   const targetW = targetH * ratio;
 
@@ -276,34 +334,34 @@ function renderCrossPetSprite(
   // Floor rings
   if (p.isTopExecutive) {
     ctx.strokeStyle = '#E9A83B';
-    ctx.lineWidth = 2.4;
+    ctx.lineWidth = 2.2;
     ctx.beginPath();
-    ctx.ellipse(x, y + 8, 26, 12, 0, 0, Math.PI * 2);
+    ctx.ellipse(x, y + 8, 22, 10, 0, 0, Math.PI * 2);
     ctx.stroke();
   }
   if (isSelected) {
     ctx.strokeStyle = '#E07A5F';
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = 2.4;
     ctx.beginPath();
-    ctx.ellipse(x, y + 8, 23, 10.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(x, y + 8, 20, 9.2, 0, 0, Math.PI * 2);
     ctx.stroke();
   }
   if (isLiveBound) {
     ctx.strokeStyle = p.isDemo ? '#E9A83B' : '#4EA885';
-    ctx.lineWidth = 2.2;
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.ellipse(x, y + 8, 19, 9, 0, 0, Math.PI * 2);
+    ctx.ellipse(x, y + 8, 17, 7.8, 0, 0, Math.PI * 2);
     ctx.stroke();
   }
 
   // Dual-layer soft contact shadow on honey oak planks
   ctx.fillStyle = 'rgba(61, 44, 33, 0.14)';
   ctx.beginPath();
-  ctx.ellipse(x, y + 8, 18, 8, 0, 0, Math.PI * 2);
+  ctx.ellipse(x, y + 8, 15, 7, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.fillStyle = 'rgba(61, 44, 33, 0.22)';
   ctx.beginPath();
-  ctx.ellipse(x, y + 8, 12, 5.2, 0, 0, Math.PI * 2);
+  ctx.ellipse(x, y + 8, 10, 4.5, 0, 0, Math.PI * 2);
   ctx.fill();
 
   // Draw CrossPet WebP anchored at feet (y + 10)
@@ -315,16 +373,18 @@ function renderCrossPetSprite(
   ctx.drawImage(sprite, -targetW / 2, -targetH, targetW, targetH);
   ctx.restore();
 
-  // Floating Zzz particles when resting idle in lounge
-  if (!isLiveBound && workState === 'idle' && !reducedMotion && Math.floor(nowMs / 1600) % 12 === 11) {
-    const zFloat = (nowMs * 0.02) % 14;
-    ctx.font = '700 10px sans-serif';
-    ctx.fillStyle = 'rgba(92, 118, 141, 0.85)';
-    ctx.fillText('Zzz', x + 16, y - targetH + 14 - zFloat);
-  }
+  if (!p.skipOverlay) {
+    const phase = p.phaseOffsetMs ?? 0;
+    if (!isLiveBound && workState === 'idle' && !reducedMotion && Math.floor((nowMs + phase) / 1600) % 12 === 11) {
+      const zFloat = ((nowMs + phase) * 0.02) % 14;
+      ctx.font = '700 10px sans-serif';
+      ctx.fillStyle = 'rgba(92, 118, 141, 0.85)';
+      ctx.fillText('Zzz', x + 15, y - targetH + 12 - zFloat);
+    }
 
-  renderOverheadBadge(ctx, x, y - targetH - 6 + bounce, workState, isLiveBound, nowMs, reducedMotion, p.stepProgress);
-  renderNamePill(ctx, x, y + 2, p.name, isLiveBound, isSelected, p.isTopExecutive);
+    renderOverheadBadge(ctx, x, y - targetH - 4 + bounce, workState, isLiveBound, nowMs, reducedMotion, p.stepProgress);
+    renderNamePill(ctx, x, y + 2, p.name, isLiveBound, isSelected, p.isTopExecutive);
+  }
   ctx.restore();
 }
 
@@ -336,6 +396,7 @@ function renderNamePill(
   isLiveBound: boolean,
   isSelected: boolean,
   isTopExecutive = false,
+  isDemo = false,
 ): void {
   ctx.font = '700 10px "PingFang SC", "Microsoft YaHei UI", sans-serif';
   const baseName = isTopExecutive ? `👑 ${name}` : name;
@@ -344,8 +405,8 @@ function renderNamePill(
   ctx.fillStyle = isSelected
     ? '#E07A5F'
     : isLiveBound
-      ? isTopExecutive
-        ? 'rgba(184, 115, 20, 0.95)'
+      ? isTopExecutive || isDemo
+        ? 'rgba(184, 115, 20, 0.94)'
         : 'rgba(47, 102, 83, 0.92)'
       : isTopExecutive
         ? 'rgba(255, 244, 214, 0.95)'

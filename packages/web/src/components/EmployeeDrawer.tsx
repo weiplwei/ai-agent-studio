@@ -117,8 +117,14 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
                       {roster.rankBadge}
                     </span>
                   )}
-                  <span className={`status-badge ${agent?.isLive ? 'sage' : ''}`}>
-                    {agent ? (agent.isLive ? '● 真实运行中' : '历史/已结束实例') : '空闲 · 未绑定实例'}
+                  <span className={`status-badge ${agent?.isLive ? (agent.isDemo ? 'amber' : 'sage') : ''}`}>
+                    {agent
+                      ? agent.isLive
+                        ? agent.isDemo
+                          ? '● 演示运行中'
+                          : '● 真实运行中'
+                        : '历史/已结束实例'
+                      : '空闲 · 未绑定实例'}
                   </span>
                 </h3>
                 <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 3 }}>

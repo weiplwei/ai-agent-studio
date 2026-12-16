@@ -136,6 +136,7 @@ export function resolveCrossPetPose(
   nowMs: number,
   reducedMotion: boolean,
   characterId: CrossPetCharacterId,
+  phaseOffsetMs = 0,
 ): CrossPetPose {
   if (isWalking) return 'running';
 
@@ -169,7 +170,7 @@ export function resolveCrossPetPose(
     case 'idle':
     default: {
       if (!isLiveBound && !reducedMotion) {
-        const slot = Math.floor(nowMs / 1600) % 12;
+        const slot = Math.floor((nowMs + phaseOffsetMs) / 1600) % 12;
         if (slot === 11) return characterId === 'claude' ? 'sleeping-2' : 'sleeping';
         if (slot === 5) return characterId === 'gemini' ? 'idle-2' : 'idle-blink';
       }

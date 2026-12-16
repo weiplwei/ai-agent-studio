@@ -22,12 +22,13 @@ if (-not (Test-Path (Join-Path $distPlugin "dist\mcp-server.mjs")) -or -not (Tes
 New-Item -ItemType Directory -Force -Path $destRoot | Out-Null
 New-Item -ItemType Directory -Force -Path $destPlugin | Out-Null
 
-# Remove legacy studio-paths.json if upgrading from earlier dev install
-Remove-Item (Join-Path $destPlugin "hooks\studio-paths.json") -Force -ErrorAction SilentlyContinue
-
-Get-ChildItem -Path $distPlugin | ForEach-Object {
-  Copy-Item -Path $_.FullName -Destination (Join-Path $destPlugin $_.Name) -Recurse -Force
+# Mirror self-contained bundle in-place without deleting $destPlugin root (Antigravity holds a handle on it)
+robocopy "$distPlugin" "$destPlugin" /MIR /XD data /R:2 /W:1 /NFL /NDL /NJH /NJS /NC /NS /NP | Out-Null
+if ($LASTEXITCODE -ge 8) {
+  Write-Error "Failed to mirror plugin files to $destPlugin (robocopy exit code $LASTEXITCODE)"
+  exit $LASTEXITCODE
 }
+$global:LASTEXITCODE = 0
 
 Write-Host "Installed self-contained Antigravity plugin to: $destPlugin" -ForegroundColor Green
 Write-Host "Includes: Native Sidecar (Aux Pane), MCP App (open_studio), Lifecycle Hooks, and full CrossPet sprites." -ForegroundColor Cyan
