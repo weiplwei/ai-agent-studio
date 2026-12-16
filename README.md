@@ -62,7 +62,7 @@ cd ai-agent-studio
   - `inspectGitWorkspace`：按项目工作区执行只读 `git status/diff/log` 检查并自动脱敏。
 - **2.5D Q版虚拟工作室**：
   - 12 个房间（老板办公室、总指挥中心 HQ、会议室、架构设计部、软件开发部、创意设计部、情报研究部、测试与 QA 部、代码审查与安全部、文档与知识部、运维与部署部、温馨休息区）。
-  - 9 种岗位服饰与配饰预设，默认搭载 [lokicorvus/crosspet](https://github.com/lokicorvus/crosspet) 多姿态透明 WebP 角色立绘（依 **CC BY-NC-SA 4.0** 非商用署名共享协议授权，详见 [THIRD_PARTY_NOTICES.md](file:///d:/AI/AI%20Agent%20Studio/THIRD_PARTY_NOTICES.md)），并保留「矢量 Q版小人」作为可切换外观；支持自定义名称、部门、角色皮肤、发型、发色与性格标签。
+  - 9 种岗位服饰与配饰预设，完整搭载 [lokicorvus/crosspet](https://github.com/lokicorvus/crosspet) 全套 `characters/` 角色立绘与全部换装（`Gemini`、`Claude`、`DeepSeek`、`GPT`、`Kimi`、`Grok`、`GLM`、`豆包`、`千问`、`MiniMax` 及全套多服饰与节日/休息姿态，依 **CC BY-NC-SA 4.0** 协议授权，详见 [THIRD_PARTY_NOTICES.md](file:///d:/AI/AI%20Agent%20Studio/THIRD_PARTY_NOTICES.md)），并保留「矢量 Q版小人」作为可切换外观；支持在「员工与装扮」中直接切换各角色服饰与自定义名称/部门/性格标签。
   - A* 网格寻路、拖拽平移、滚轮缩放、点击员工打开详情抽屉、父子 Subagent 协同连线。
   - 昼夜光照（自动/清晨/白昼/傍晚/夜间）、窗外天气（晴朗/樱吹雪/细雨/初雪）、低性能模式（24FPS + 后台降频至 5FPS）、减少动效模式与静音开关。
 - **多模型分工与项目管理**：

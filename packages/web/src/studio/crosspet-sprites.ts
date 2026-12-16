@@ -1,24 +1,100 @@
 import type { AgentWorkState, CrossPetCharacterId } from '@studio/shared';
 
+export interface CrossPetOutfitOption {
+  id: CrossPetCharacterId;
+  shortLabel: string;
+  fullLabel: string;
+}
+
+export interface CrossPetBaseGroup {
+  baseId: string;
+  baseName: string;
+  outfits: CrossPetOutfitOption[];
+}
+
+export const CROSSPET_OUTFIT_GROUPS: CrossPetBaseGroup[] = [
+  {
+    baseId: 'gemini',
+    baseName: 'Gemini',
+    outfits: [
+      { id: 'gemini', shortLabel: '原版', fullLabel: 'Gemini · 原版（猫耳星辰）' },
+      { id: 'gemini-magician', shortLabel: '魔术师', fullLabel: 'Gemini · 舞台魔术师' },
+    ],
+  },
+  {
+    baseId: 'claude',
+    baseName: 'Claude',
+    outfits: [
+      { id: 'claude', shortLabel: '原版', fullLabel: 'Claude · 原版（橙花学者）' },
+      { id: 'claude-saint', shortLabel: '圣女', fullLabel: 'Claude · 圣女礼装' },
+    ],
+  },
+  {
+    baseId: 'deepseek',
+    baseName: 'DeepSeek',
+    outfits: [
+      { id: 'deepseek', shortLabel: '原版', fullLabel: 'DeepSeek · 原版（鲸鱼女仆）' },
+      { id: 'deepseek-hoodie', shortLabel: '卫衣', fullLabel: 'DeepSeek · 休闲卫衣' },
+      { id: 'deepseek-knit', shortLabel: '毛衣', fullLabel: 'DeepSeek · 温暖毛衣' },
+      { id: 'deepseek-pajamas', shortLabel: '睡衣', fullLabel: 'DeepSeek · 软萌睡衣' },
+      { id: 'deepseek-winter', shortLabel: '冬装', fullLabel: 'DeepSeek · 冬日大衣' },
+    ],
+  },
+  {
+    baseId: 'gpt',
+    baseName: 'GPT',
+    outfits: [
+      { id: 'gpt', shortLabel: '原版', fullLabel: 'GPT · 原版（白龙御姐）' },
+      { id: 'gpt-astra', shortLabel: '群星', fullLabel: 'GPT · 群星礼服' },
+      { id: 'gpt-onesie', shortLabel: '连体睡衣', fullLabel: 'GPT · 连体睡衣' },
+    ],
+  },
+  {
+    baseId: 'kimi',
+    baseName: 'Kimi',
+    outfits: [{ id: 'kimi', shortLabel: '原版', fullLabel: 'Kimi · 原版（月亮音乐少女）' }],
+  },
+  {
+    baseId: 'grok',
+    baseName: 'Grok',
+    outfits: [{ id: 'grok', shortLabel: '原版', fullLabel: 'Grok · 原版（哥特小恶魔）' }],
+  },
+  {
+    baseId: 'glm',
+    baseName: 'GLM',
+    outfits: [{ id: 'glm', shortLabel: '原版', fullLabel: 'GLM · 原版（黑狐狸女仆）' }],
+  },
+  {
+    baseId: 'doubao',
+    baseName: '豆包',
+    outfits: [{ id: 'doubao', shortLabel: '原版', fullLabel: '豆包 · 原版（抱头套小帮手）' }],
+  },
+  {
+    baseId: 'qwen',
+    baseName: '千问',
+    outfits: [{ id: 'qwen', shortLabel: '原版', fullLabel: '千问 · 原版（国风千金）' }],
+  },
+  {
+    baseId: 'minimax',
+    baseName: 'MiniMax',
+    outfits: [{ id: 'minimax', shortLabel: '原版', fullLabel: 'MiniMax · 原版（片场小导演）' }],
+  },
+];
+
 export interface CrossPetMeta {
   id: CrossPetCharacterId;
   label: string;
-  roleFit: string;
 }
 
-export const CROSSPET_CATALOG: CrossPetMeta[] = [
-  { id: 'gemini', label: 'Gemini 娘（猫耳星辰）', roleFit: '总经理 / 总指挥' },
-  { id: 'claude-saint', label: 'Claude · 圣殿学者', roleFit: '首席系统架构师' },
-  { id: 'deepseek-hoodie', label: 'DeepSeek · 卫衣鲸鱼娘', roleFit: '前端与交互工程师' },
-  { id: 'gpt', label: 'GPT · 白龙御姐', roleFit: '后端与核心工程师' },
-  { id: 'kimi', label: 'Kimi · 月亮音乐少女', roleFit: '高级情报研究员' },
-  { id: 'grok', label: 'Grok · 哥特查证恶魔', roleFit: 'QA 测试工程师' },
-  { id: 'glm', label: 'GLM · 黑狐狸女仆', roleFit: '代码与安全审查员' },
-  { id: 'gemini-magician', label: 'Gemini · 舞台魔术师', roleFit: 'Q版创意设计师' },
-  { id: 'qwen', label: '千问 · 国风千金', roleFit: '文档与知识管理员' },
-  { id: 'minimax', label: 'MiniMax · 片场小导演', roleFit: '运维与构建工程师' },
-  { id: 'doubao', label: '豆包 · 抱头套小帮手', roleFit: '通用协助 / Subagent' },
-];
+export const CROSSPET_CATALOG: CrossPetMeta[] = CROSSPET_OUTFIT_GROUPS.flatMap((g) =>
+  g.outfits.map((o) => ({ id: o.id, label: o.fullLabel })),
+);
+
+export function getOutfitsForCrossPet(characterId?: CrossPetCharacterId): CrossPetOutfitOption[] {
+  if (!characterId) return [];
+  const group = CROSSPET_OUTFIT_GROUPS.find((g) => g.outfits.some((o) => o.id === characterId));
+  return group?.outfits ?? [];
+}
 
 export type CrossPetPose =
   | 'idle'
@@ -26,6 +102,7 @@ export type CrossPetPose =
   | 'idle-2'
   | 'writing'
   | 'reading'
+  | 'reading-2'
   | 'searching'
   | 'running'
   | 'thinking'
@@ -33,7 +110,9 @@ export type CrossPetPose =
   | 'asking'
   | 'oops'
   | 'happy'
+  | 'happy-2'
   | 'sleeping'
+  | 'sleeping-2'
   | 'bye';
 
 export function resolveCrossPetBaseUrl(): string {
@@ -42,7 +121,6 @@ export function resolveCrossPetBaseUrl(): string {
   if (proto === 'http:' || proto === 'https:') {
     return '';
   }
-  // Opaque/srcdoc iframe inside Antigravity MCP App
   return 'http://127.0.0.1:4318';
 }
 
@@ -67,11 +145,11 @@ export function resolveCrossPetPose(
     case 'error':
       return 'oops';
     case 'completed':
-      return 'happy';
+      return characterId === 'claude' ? 'happy-2' : 'happy';
     case 'coding':
       return 'writing';
     case 'reading':
-      return 'reading';
+      return characterId === 'claude' ? 'reading-2' : 'reading';
     case 'researching':
       return 'searching';
     case 'planning':
@@ -92,7 +170,7 @@ export function resolveCrossPetPose(
     default: {
       if (!isLiveBound && !reducedMotion) {
         const slot = Math.floor(nowMs / 1600) % 12;
-        if (slot === 11) return 'sleeping';
+        if (slot === 11) return characterId === 'claude' ? 'sleeping-2' : 'sleeping';
         if (slot === 5) return characterId === 'gemini' ? 'idle-2' : 'idle-blink';
       }
       return 'idle';
@@ -133,7 +211,6 @@ export function getCrossPetImage(characterId: CrossPetCharacterId, pose: CrossPe
   if (img.complete && img.naturalWidth > 0) {
     return img;
   }
-  // If pose is still loading, show already-cached idle sprite if available so poses never flash
   if (pose !== 'idle') {
     const idleImg = imageCache.get(`${characterId}/idle`);
     if (idleImg && idleImg.complete && idleImg.naturalWidth > 0) {

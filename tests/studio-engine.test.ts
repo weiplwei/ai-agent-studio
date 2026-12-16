@@ -122,13 +122,26 @@ describe('StudioEngine & HookAdapter', () => {
     expect(restored.tasks.some((t) => t.id === t2.id)).toBe(true);
     expect(restored.timeline.some((entry) => entry.summary.includes('DEMO'))).toBe(false);
     expect(restored.roster.find((r) => r.id === 'emp-gm')?.appearance.crosspetId).toBe('gemini');
+    expect(restored.roster.find((r) => r.id === 'emp-arch')?.name).toBe('GPT');
+    expect(restored.roster.find((r) => r.id === 'emp-dev-1')?.name).toBe('Claude');
+    expect(restored.roster.find((r) => r.id === 'emp-dev-2')?.name).toBe('DeepSeek');
 
-    // Legacy roster.json missing crosspetId should backfill automatically
+    // Legacy roster.json missing capabilityBasis / with old names should migrate cleanly
     const legacyRoster = structuredClone(restored.roster);
+    legacyRoster[0].name = '小岚 (Lan)';
+    delete legacyRoster[0].capabilityBasis;
     delete legacyRoster[0].appearance.crosspetId;
+    legacyRoster[1].name = '墨白 (Mobai)';
+    delete legacyRoster[1].capabilityBasis;
     store.saveRoster(legacyRoster);
     const store3 = new JsonStore(dataDir);
     const loaded3 = store3.loadAll(DEFAULT_SETTINGS, DEFAULT_MODEL_ROUTING_POLICY);
+    expect(loaded3.roster[0].name).toBe('Gemini');
     expect(loaded3.roster[0].appearance.crosspetId).toBe('gemini');
+    expect(loaded3.roster[0].rankBadge).toBe('👑 最高上级');
+    expect(loaded3.roster[0].reportsTo).toBe('老板 (你)');
+    expect(loaded3.roster[1].name).toBe('GPT');
+    expect(loaded3.roster[1].appearance.crosspetId).toBe('gpt');
+    expect(loaded3.roster[1].reportsTo).toBe('Gemini (反重力总指挥)');
   });
 });

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   DEPARTMENTS,
   ENTERTAINMENT_DISCLAIMER,
@@ -11,7 +11,11 @@ import {
   type RosterEmployee,
   type StudioSnapshot,
 } from '@studio/shared';
-import { CROSSPET_CATALOG, getCrossPetSpriteUrl } from '../studio/crosspet-sprites.js';
+import {
+  CROSSPET_CATALOG,
+  getCrossPetSpriteUrl,
+  getOutfitsForCrossPet,
+} from '../studio/crosspet-sprites.js';
 import type { SelectedEntity } from '../studio/StudioCanvas.js';
 
 interface EmployeeDrawerProps {
@@ -56,6 +60,17 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
   const [outfitColor, setOutfitColor] = useState(roster?.appearance.outfitColor ?? '#5B8E7D');
   const [hairColor, setHairColor] = useState(roster?.appearance.hairColor ?? '#3B2F2F');
 
+  useEffect(() => {
+    if (!roster) return;
+    setNameDraft(roster.name);
+    setDeptDraft(roster.department);
+    setTagDraft(roster.personalityTag);
+    setCrosspetId(roster.appearance.crosspetId ?? 'doubao');
+    setHairStyle(roster.appearance.hairStyle);
+    setOutfitColor(roster.appearance.outfitColor);
+    setHairColor(roster.appearance.hairColor);
+  }, [roster?.id, roster?.appearance.crosspetId]);
+
   if (!roster && !agent) return null;
 
   const deptMeta = DEPARTMENTS[agent?.department ?? roster?.department ?? 'hq'];
@@ -97,6 +112,11 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
               <div>
                 <h3 className="panel-title">
                   <span>{agent?.displayName ?? roster?.name}</span>
+                  {roster?.rankBadge && (
+                    <span className={`status-badge ${roster.id === 'emp-gm' ? 'amber' : ''}`}>
+                      {roster.rankBadge}
+                    </span>
+                  )}
                   <span className={`status-badge ${agent?.isLive ? 'sage' : ''}`}>
                     {agent ? (agent.isLive ? '● 真实运行中' : '历史/已结束实例') : '空闲 · 未绑定实例'}
                   </span>
@@ -104,6 +124,17 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
                 <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 3 }}>
                   {roster?.employeeCode ?? 'TMP-SUB'} · {deptMeta.name} · {agent?.roleTitle ?? roster?.roleTitle}
                 </div>
+                {roster?.reportsTo && (
+                  <div style={{ fontSize: 11, color: '#8F5C0C', marginTop: 2, fontWeight: 600 }}>
+                    汇报关系：直属上级为 {roster.reportsTo}
+                    {roster.id === 'emp-gm' ? ' · 统管全部 9 位部门员工' : ''}
+                  </div>
+                )}
+                {roster?.capabilityBasis && (
+                  <div style={{ fontSize: 11, color: '#5C768D', marginTop: 2 }}>
+                    能力分工：{roster.capabilityBasis}
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -322,11 +353,26 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
                     <input className="cozy-input" style={{ width: '100%', marginTop: 4 }} value={tagDraft} onChange={(e) => setTagDraft(e.target.value)} />
                   </label>
                   <label style={{ fontSize: 12 }}>
-                    CrossPet 角色立绘 (CC BY-NC-SA 4.0)：
+                    CrossPet 角色立绘与服饰 (CC BY-NC-SA 4.0)：
+                    {getOutfitsForCrossPet(crosspetId).length > 1 && (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 4, marginBottom: 4 }}>
+                        {getOutfitsForCrossPet(crosspetId).map((o) => (
+                          <button
+                            key={o.id}
+                            type="button"
+                            className={`cozy-btn ${crosspetId === o.id ? 'primary' : ''}`}
+                            style={{ padding: '2px 8px', fontSize: 11 }}
+                            onClick={() => setCrosspetId(o.id)}
+                          >
+                            {o.shortLabel}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                     <select className="cozy-select" style={{ width: '100%', marginTop: 4 }} value={crosspetId} onChange={(e) => setCrosspetId(e.target.value as CrossPetCharacterId)}>
                       {CROSSPET_CATALOG.map((item) => (
                         <option key={item.id} value={item.id}>
-                          {item.label} · 适合 {item.roleFit}
+                          {item.label}
                         </option>
                       ))}
                     </select>

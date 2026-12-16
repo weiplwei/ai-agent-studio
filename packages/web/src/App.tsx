@@ -166,6 +166,13 @@ export const App: React.FC = () => {
           snapshot={snapshot}
           onClose={() => setActiveModal(null)}
           onUpdateSettings={handleUpdateSettings}
+          onCustomizeRoster={async (id, patch) => {
+            await apiCall(`/api/roster/${encodeURIComponent(id)}`, {
+              method: 'PATCH',
+              body: JSON.stringify(patch),
+            });
+            showToast('员工服饰已更新');
+          }}
           onSelectEmployee={(rosterId, boundAgentId) => setSelected({ rosterId, agentId: boundAgentId })}
         />
       )}

@@ -3,17 +3,27 @@ import {
   DEPARTMENTS,
   ENTERTAINMENT_DISCLAIMER,
   type AvatarStyle,
+  type CrossPetCharacterId,
   type OfficeTheme,
+  type RosterEmployee,
   type StudioSettings,
   type StudioSnapshot,
 } from '@studio/shared';
-import { getCrossPetSpriteUrl } from '../studio/crosspet-sprites.js';
+import {
+  CROSSPET_CATALOG,
+  getCrossPetSpriteUrl,
+  getOutfitsForCrossPet,
+} from '../studio/crosspet-sprites.js';
 
 interface CustomizeModalProps {
   mode: 'customize' | 'achievements';
   snapshot: StudioSnapshot;
   onClose: () => void;
   onUpdateSettings: (patch: Partial<StudioSettings>) => Promise<void>;
+  onCustomizeRoster: (
+    id: string,
+    patch: Partial<Pick<RosterEmployee, 'appearance'>>,
+  ) => Promise<void>;
   onSelectEmployee: (rosterId: string, boundAgentId: string | null) => void;
 }
 
@@ -22,6 +32,7 @@ export const CustomizeModal: React.FC<CustomizeModalProps> = ({
   snapshot,
   onClose,
   onUpdateSettings,
+  onCustomizeRoster,
   onSelectEmployee,
 }) => {
   const { settings, roster, achievements } = snapshot;
@@ -31,7 +42,7 @@ export const CustomizeModal: React.FC<CustomizeModalProps> = ({
       <section className="modal-card" onClick={(e) => e.stopPropagation()} aria-label={mode === 'achievements' ? '工作室成就' : '装扮与员工'}>
         <div className="panel-header">
           <h3 className="panel-title">
-            {mode === 'achievements' ? '🏆 工作室成就与里程碑' : '🎨 工作室装扮与常驻员工名册'}
+            {mode === 'achievements' ? '🏆 工作室成就与里程碑' : '🎨 工作室装扮与员工服饰切换'}
           </h3>
           <button type="button" className="cozy-btn" onClick={onClose}>
             ✕ 关闭
@@ -86,7 +97,7 @@ export const CustomizeModal: React.FC<CustomizeModalProps> = ({
                   ))}
                 </div>
                 <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 6 }}>
-                  CrossPet 角色立绘来自开源项目 lokicorvus/crosspet，遵循 CC BY-NC-SA 4.0（署名 · 非商业性使用 · 相同方式共享）。
+                  完整收录开源项目 lokicorvus/crosspet 全部角色立绘与换装，遵循 CC BY-NC-SA 4.0（署名 · 非商业性使用 · 相同方式共享）。
                 </div>
               </div>
 
@@ -129,40 +140,119 @@ export const CustomizeModal: React.FC<CustomizeModalProps> = ({
               </div>
 
               <div className="cozy-card">
-                <h4>常驻员工名册 (点击可查看详情或更换外观)</h4>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', gap: 10 }}>
-                  {roster.map((emp) => (
-                    <button
-                      key={emp.id}
-                      type="button"
-                      className="cozy-card"
-                      style={{ textAlign: 'left', cursor: 'pointer' }}
-                      onClick={() => {
-                        onClose();
-                        onSelectEmployee(emp.id, emp.boundAgentId);
-                      }}
-                    >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          {settings.avatarStyle === 'crosspet' && (
-                            <img
-                              src={getCrossPetSpriteUrl(emp.appearance.crosspetId ?? 'doubao', 'idle')}
-                              alt={emp.name}
-                              style={{ width: 28, height: 28, objectFit: 'contain' }}
-                            />
-                          )}
-                          <strong>{emp.name}</strong>
+                <h4>常驻员工名册与服饰切换</h4>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(255px, 1fr))', gap: 10 }}>
+                  {roster.map((emp) => {
+                    const currentSkin = emp.appearance.crosspetId ?? 'doubao';
+                    const ownOutfits = getOutfitsForCrossPet(currentSkin);
+                    const isTopExec = emp.id === 'emp-gm';
+                    return (
+                      <div
+                        key={emp.id}
+                        className="cozy-card"
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 8,
+                          background: isTopExec ? '#FFF9EC' : '#FFFDF9',
+                          borderColor: isTopExec ? '#E9A83B' : undefined,
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            {settings.avatarStyle === 'crosspet' && (
+                              <img
+                                src={getCrossPetSpriteUrl(currentSkin, 'idle')}
+                                alt={emp.name}
+                                style={{ width: 38, height: 38, objectFit: 'contain', borderRadius: 8, background: '#FAF2E4', border: '1px solid #DFCBB2' }}
+                              />
+                            )}
+                            <div>
+                              <div style={{ fontWeight: 800, fontSize: 13, display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                                <span>{emp.name}</span>
+                                {emp.rankBadge && (
+                                  <span className={`status-badge ${isTopExec ? 'amber' : ''}`} style={{ fontSize: 10, padding: '1px 6px' }}>
+                                    {emp.rankBadge}
+                                  </span>
+                                )}
+                              </div>
+                              <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                                {DEPARTMENTS[emp.department].name} · {emp.roleTitle}
+                              </div>
+                              {emp.reportsTo && (
+                                <div style={{ fontSize: 10, color: '#8F5C0C' }}>
+                                  上级：{emp.reportsTo}
+                                </div>
+                              )}
+                              {emp.capabilityBasis && (
+                                <div style={{ fontSize: 10, color: '#5C768D', marginTop: 1 }}>
+                                  分工依据：{emp.capabilityBasis}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                          <span className={`status-badge ${emp.boundAgentId ? 'sage' : ''}`}>
+                            {emp.boundAgentId ? '在岗' : '空闲'}
+                          </span>
                         </div>
-                        <span className={`status-badge ${emp.boundAgentId ? 'sage' : ''}`}>
-                          {emp.boundAgentId ? '在岗' : '空闲'}
-                        </span>
+
+                        {ownOutfits.length > 1 && (
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
+                            <span style={{ fontSize: 11, color: 'var(--ink-muted)', marginRight: 2 }}>服饰：</span>
+                            {ownOutfits.map((outfit) => (
+                              <button
+                                key={outfit.id}
+                                type="button"
+                                className={`cozy-btn ${currentSkin === outfit.id ? 'primary' : ''}`}
+                                style={{ padding: '2px 8px', fontSize: 11, borderRadius: 8 }}
+                                onClick={() =>
+                                  void onCustomizeRoster(emp.id, {
+                                    appearance: { ...emp.appearance, crosspetId: outfit.id },
+                                  })
+                                }
+                              >
+                                {outfit.shortLabel}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
+                        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                          <select
+                            className="cozy-select"
+                            aria-label={`${emp.name} 角色服饰`}
+                            style={{ flex: 1, fontSize: 11, padding: '4px 6px' }}
+                            value={currentSkin}
+                            onChange={(e) =>
+                              void onCustomizeRoster(emp.id, {
+                                appearance: {
+                                  ...emp.appearance,
+                                  crosspetId: e.target.value as CrossPetCharacterId,
+                                },
+                              })
+                            }
+                          >
+                            {CROSSPET_CATALOG.map((item) => (
+                              <option key={item.id} value={item.id}>
+                                {item.label}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            className="cozy-btn"
+                            style={{ padding: '4px 8px', fontSize: 11 }}
+                            onClick={() => {
+                              onClose();
+                              onSelectEmployee(emp.id, emp.boundAgentId);
+                            }}
+                          >
+                            详情
+                          </button>
+                        </div>
                       </div>
-                      <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 3 }}>
-                        {emp.employeeCode} · {DEPARTMENTS[emp.department].name}
-                      </div>
-                      <div style={{ fontSize: 11, marginTop: 4 }}>{emp.roleTitle} · Lv.{emp.level}</div>
-                    </button>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             </>

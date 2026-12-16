@@ -46,16 +46,23 @@ export type ModelTierKey = 'high' | 'balanced' | 'fast';
 
 export type CrossPetCharacterId =
   | 'gemini'
+  | 'gemini-magician'
+  | 'claude'
   | 'claude-saint'
+  | 'deepseek'
   | 'deepseek-hoodie'
+  | 'deepseek-knit'
+  | 'deepseek-pajamas'
+  | 'deepseek-winter'
   | 'gpt'
+  | 'gpt-astra'
+  | 'gpt-onesie'
   | 'kimi'
   | 'grok'
   | 'glm'
-  | 'gemini-magician'
+  | 'doubao'
   | 'qwen'
-  | 'minimax'
-  | 'doubao';
+  | 'minimax';
 
 export interface AvatarAppearance {
   crosspetId?: CrossPetCharacterId;
@@ -84,6 +91,9 @@ export interface RosterEmployee {
   department: DepartmentId;
   role: JobRole;
   roleTitle: string;
+  rankBadge?: string;
+  reportsTo?: string;
+  capabilityBasis?: string;
   responsibilities: string;
   personalityTag: string;
   appearance: AvatarAppearance;

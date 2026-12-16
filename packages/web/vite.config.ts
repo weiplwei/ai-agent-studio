@@ -19,6 +19,7 @@ export default defineConfig(({ mode }) => {
     build: {
       outDir: isSingle ? 'dist-single' : 'dist',
       emptyOutDir: true,
+      copyPublicDir: !isSingle,
       sourcemap: false,
     },
   };

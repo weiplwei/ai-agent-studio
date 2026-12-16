@@ -8,6 +8,7 @@ export interface ChibiDrawParams {
   appearance: AvatarAppearance;
   avatarStyle?: AvatarStyle;
   facingLeft?: boolean;
+  isTopExecutive?: boolean;
   workState: AgentWorkState;
   isLiveBound: boolean;
   isSelected: boolean;
@@ -248,7 +249,7 @@ export function renderChibiCharacter(ctx: CanvasRenderingContext2D, p: ChibiDraw
   }
 
   renderOverheadBadge(ctx, x, headY - 24, workState, isLiveBound, nowMs, reducedMotion);
-  renderNamePill(ctx, x, y, p.name, isLiveBound, isSelected);
+  renderNamePill(ctx, x, y, p.name, isLiveBound, isSelected, p.isTopExecutive);
   ctx.restore();
 }
 
@@ -272,6 +273,13 @@ function renderCrossPetSprite(
   ctx.save();
 
   // Floor rings
+  if (p.isTopExecutive) {
+    ctx.strokeStyle = '#E9A83B';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.ellipse(x, y + 8, 25, 11.5, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
   if (isSelected) {
     ctx.strokeStyle = '#E07A5F';
     ctx.lineWidth = 2.5;
@@ -303,7 +311,7 @@ function renderCrossPetSprite(
   ctx.restore();
 
   renderOverheadBadge(ctx, x, y - targetH - 6 + bounce, workState, isLiveBound, nowMs, reducedMotion);
-  renderNamePill(ctx, x, y + 2, p.name, isLiveBound, isSelected);
+  renderNamePill(ctx, x, y + 2, p.name, isLiveBound, isSelected, p.isTopExecutive);
   ctx.restore();
 }
 
@@ -314,15 +322,30 @@ function renderNamePill(
   name: string,
   isLiveBound: boolean,
   isSelected: boolean,
+  isTopExecutive = false,
 ): void {
   ctx.font = '700 10px "PingFang SC", "Microsoft YaHei UI", sans-serif';
-  const label = isLiveBound ? `● ${name}` : name;
+  const baseName = isTopExecutive ? `👑 ${name}` : name;
+  const label = isLiveBound ? `● ${baseName}` : baseName;
   const tw = ctx.measureText(label).width;
-  ctx.fillStyle = isSelected ? '#E07A5F' : isLiveBound ? 'rgba(47, 102, 83, 0.92)' : 'rgba(255, 250, 240, 0.88)';
+  ctx.fillStyle = isSelected
+    ? '#E07A5F'
+    : isLiveBound
+      ? isTopExecutive
+        ? 'rgba(184, 115, 20, 0.95)'
+        : 'rgba(47, 102, 83, 0.92)'
+      : isTopExecutive
+        ? 'rgba(255, 244, 214, 0.95)'
+        : 'rgba(255, 250, 240, 0.88)';
   ctx.beginPath();
   ctx.roundRect(x - tw / 2 - 6, y + 12, tw + 12, 16, 7);
   ctx.fill();
-  ctx.fillStyle = isSelected || isLiveBound ? '#FFFFFF' : '#6A5240';
+  if (isTopExecutive && !isSelected) {
+    ctx.strokeStyle = '#D99B26';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+  }
+  ctx.fillStyle = isSelected || isLiveBound ? '#FFFFFF' : isTopExecutive ? '#7A4800' : '#6A5240';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(label, x, y + 20);

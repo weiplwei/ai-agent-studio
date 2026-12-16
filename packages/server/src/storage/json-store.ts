@@ -70,15 +70,37 @@ export class JsonStore {
     const timeline = this.readHistory(400);
 
     const defaultById = new Map(createDefaultRoster().map((d) => [d.id, d]));
+    const legacyNames = new Set([
+      '小岚 (Lan)',
+      '墨白 (Mobai)',
+      '阿码 (A-Ma)',
+      '可乐 (Kele)',
+      '知夏 (Zhixia)',
+      '挑刺君 (Tiaoci)',
+      '守门喵 (Gatekeeper)',
+      '桃子 (Taozi)',
+      '书签 (Bookmark)',
+      '扳手 (Wrench)',
+    ]);
 
-    // Ensure roster resets runtime agent bindings and backfills missing CrossPet IDs on upgrade
+    // Ensure roster resets runtime agent bindings and upgrades pre-Artificial-Analysis rosters cleanly
     const cleanRoster = roster.map((emp) => {
       const def = defaultById.get(emp.id);
+      const isLegacyDefault = legacyNames.has(emp.name);
+      const needsCapabilityUpgrade = !emp.capabilityBasis && Boolean(def?.capabilityBasis);
+      const shouldResetIdentity = isLegacyDefault || needsCapabilityUpgrade;
       return {
         ...emp,
+        name: shouldResetIdentity && def ? def.name : emp.name,
+        roleTitle: shouldResetIdentity && def ? def.roleTitle : emp.roleTitle,
+        rankBadge: shouldResetIdentity && def ? def.rankBadge : (emp.rankBadge ?? def?.rankBadge),
+        reportsTo: shouldResetIdentity && def ? def.reportsTo : (emp.reportsTo ?? def?.reportsTo),
+        capabilityBasis: emp.capabilityBasis ?? def?.capabilityBasis,
+        responsibilities: shouldResetIdentity && def ? def.responsibilities : emp.responsibilities,
+        personalityTag: shouldResetIdentity && def ? def.personalityTag : emp.personalityTag,
         appearance: {
           ...emp.appearance,
-          crosspetId: emp.appearance?.crosspetId ?? def?.appearance.crosspetId ?? 'doubao',
+          crosspetId: shouldResetIdentity && def ? def.appearance.crosspetId : (emp.appearance?.crosspetId ?? def?.appearance.crosspetId ?? 'doubao'),
         },
         boundAgentId: null,
       };

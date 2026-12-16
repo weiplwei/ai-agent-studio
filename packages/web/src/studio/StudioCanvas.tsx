@@ -431,6 +431,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
             appearance: a.appearance,
             avatarStyle: snap.settings.avatarStyle,
             facingLeft: a.facingLeft,
+            isTopExecutive: a.rosterId === 'emp-gm',
             workState: a.workState,
             isLiveBound: a.isLiveBound,
             isSelected: isSel,
