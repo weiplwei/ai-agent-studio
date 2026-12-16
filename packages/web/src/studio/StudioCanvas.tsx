@@ -2,13 +2,20 @@ import React, { useEffect, useRef } from 'react';
 import type { AgentInstance, AgentWorkState, AvatarAppearance, DepartmentId, RosterEmployee, StudioSnapshot } from '@studio/shared';
 import {
   FURNITURE,
+  GLASS_PARTITIONS,
   ROOMS,
   SEAT_ANCHORS,
   buildBlockedSet,
   tileToScreen,
 } from './iso-map.js';
 import { findPath, type GridStep } from './pathfinding.js';
-import { renderFurnitureItem, renderRoomLabels, renderStudioFloor, renderStudioPet } from './room-renderer.js';
+import {
+  renderFurnitureItem,
+  renderGlassPartitionSegment,
+  renderRoomLabels,
+  renderStudioFloor,
+  renderStudioPet,
+} from './room-renderer.js';
 import { renderChibiCharacter } from './chibi-renderer.js';
 import {
   createWeatherParticles,
@@ -37,6 +44,7 @@ interface ActorRuntime {
   isLiveBound: boolean;
   isDemo: boolean;
   parentId: string | null;
+  stepProgress: { completed: number; total: number } | null;
   tx: number;
   ty: number;
   targetTx: number;
@@ -177,6 +185,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           isLiveBound,
           isDemo: snapshot.isDemo,
           parentId: boundAgent?.parentId ?? null,
+          stepProgress: boundAgent?.stepProgress ?? null,
           tx: seat.tx,
           ty: seat.ty,
           targetTx: seat.tx,
@@ -196,6 +205,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         existing.isLiveBound = isLiveBound;
         existing.isDemo = snapshot.isDemo;
         existing.parentId = boundAgent?.parentId ?? null;
+        existing.stepProgress = boundAgent?.stepProgress ?? null;
         if (
           Math.abs(existing.targetTx - seat.tx) > 1.2 ||
           Math.abs(existing.targetTy - seat.ty) > 1.2
@@ -231,6 +241,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           isLiveBound: true,
           isDemo: ag.isDemo,
           parentId: ag.parentId,
+          stepProgress: ag.stepProgress ?? null,
           tx: seat.tx,
           ty: seat.ty,
           targetTx: seat.tx,
@@ -246,6 +257,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         existing.workState = ag.workState;
         existing.department = ag.department;
         existing.parentId = ag.parentId;
+        existing.stepProgress = ag.stepProgress ?? null;
         if (Math.abs(existing.targetTx - seat.tx) > 1.2 || Math.abs(existing.targetTy - seat.ty) > 1.2) {
           existing.targetTx = seat.tx;
           existing.targetTy = seat.ty;
@@ -358,11 +370,12 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         if (ag.isLive) busyRooms.add(ag.department);
       }
 
-      renderStudioFloor(ctx, snap.settings.officeTheme, snap.settings.showDecorProps, busyRooms, nowMs);
+      renderStudioFloor(ctx, snap.settings.officeTheme, snap.settings.dayNightMode, snap.settings.showDecorProps, busyRooms, nowMs);
 
-      // Depth-sorted furniture + characters + pet
+      // Depth-sorted furniture + glass partitions + characters + pet
       type Renderable =
         | { kind: 'furn'; depth: number; item: (typeof FURNITURE)[number] }
+        | { kind: 'glass'; depth: number; seg: (typeof GLASS_PARTITIONS)[number] }
         | { kind: 'actor'; depth: number; actor: ActorRuntime }
         | { kind: 'pet'; depth: number };
 
@@ -370,11 +383,16 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
       for (const f of FURNITURE) {
         queue.push({ kind: 'furn', depth: f.tx + f.ty, item: f });
       }
+      if (snap.settings.showDecorProps) {
+        for (const g of GLASS_PARTITIONS) {
+          queue.push({ kind: 'glass', depth: (g.x1 + g.x2) * 0.5 + (g.y1 + g.y2) * 0.5 - 0.25, seg: g });
+        }
+      }
       for (const actor of actorsRef.current.values()) {
         queue.push({ kind: 'actor', depth: actor.tx + actor.ty + 0.15, actor });
       }
       if (snap.settings.showPet && snap.settings.showDecorProps) {
-        queue.push({ kind: 'pet', depth: 31.5 + 26.2 });
+        queue.push({ kind: 'pet', depth: 27.5 + 26.2 });
       }
       queue.sort((a, b) => a.depth - b.depth);
 
@@ -415,6 +433,8 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
             busyRooms.has(node.item.roomId),
             nowMs,
           );
+        } else if (node.kind === 'glass') {
+          renderGlassPartitionSegment(ctx, node.seg);
         } else if (node.kind === 'pet') {
           renderStudioPet(ctx, nowMs, snap.settings.reducedMotion);
         } else {
@@ -432,6 +452,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
             avatarStyle: snap.settings.avatarStyle,
             facingLeft: a.facingLeft,
             isTopExecutive: a.rosterId === 'emp-gm',
+            stepProgress: a.stepProgress,
             workState: a.workState,
             isLiveBound: a.isLiveBound,
             isSelected: isSel,

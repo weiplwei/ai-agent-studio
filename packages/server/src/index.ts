@@ -12,9 +12,13 @@ import { startStudioHttpWsServer } from './api/http-ws-server.js';
 export { HostLivenessGuard, parseLoopbackAddress };
 
 export async function bootStudioServer(
-  overrides: Parameters<typeof loadConfig>[0] & { processEnv?: NodeJS.ProcessEnv; hostBound?: boolean } = {},
+  overrides: Parameters<typeof loadConfig>[0] & {
+    processEnv?: NodeJS.ProcessEnv;
+    hostBound?: boolean;
+    extraPorts?: number[];
+  } = {},
 ) {
-  const { processEnv, hostBound, ...configOverrides } = overrides;
+  const { processEnv, hostBound, extraPorts = [], ...configOverrides } = overrides;
   const config = loadConfig(configOverrides);
   const store = new JsonStore(config.dataDir);
   const bus = new StudioEventBus();
@@ -114,11 +118,31 @@ export async function bootStudioServer(
     demoAdapter,
   });
 
+  const extraHandles: Array<Awaited<ReturnType<typeof startStudioHttpWsServer>>> = [];
+  for (const ep of extraPorts) {
+    if (!Number.isInteger(ep) || ep <= 0 || ep === serverHandle.port) continue;
+    try {
+      const h = await startStudioHttpWsServer({
+        host: config.host,
+        port: ep,
+        webDistDir: config.webDistDir,
+        hostBound,
+        engine,
+        bus,
+        conversationApi,
+        demoAdapter,
+      });
+      extraHandles.push(h);
+    } catch {
+      // Non-fatal if secondary bridge port (e.g. 4318) is already held
+    }
+  }
+
   const shutdown = async () => {
     clearInterval(syncTimer);
     demoAdapter.stop();
     transcriptAdapter.stop();
-    await serverHandle.close();
+    await Promise.all([serverHandle.close(), ...extraHandles.map((h) => h.close())]);
   };
 
   return {

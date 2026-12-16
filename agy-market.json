@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "pluginRoot": ".",
+  "categories": ["agents-reasoning", "monitoring-quota"],
+  "tags": ["studio", "2.5d", "multi-agent", "sidecar", "crosspet", "visualization"],
+  "platforms": ["win32", "darwin", "linux"],
+  "releaseAsset": "antigravity-studio.tar.gz",
+  "preservePaths": ["data/**"]
+}

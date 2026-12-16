@@ -17,6 +17,16 @@ export interface RoomRect {
   rugColor?: string;
 }
 
+export interface GlassPartition {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  /** Optional doorway gap range along the segment [doorStart, doorEnd] */
+  doorStart?: number;
+  doorEnd?: number;
+}
+
 export interface FurnitureItem {
   id: string;
   kind:
@@ -27,6 +37,7 @@ export interface FurnitureItem {
     | 'bookshelf'
     | 'meeting_table'
     | 'sofa'
+    | 'sofa_corner'
     | 'coffee_bar'
     | 'water_cooler'
     | 'snack_table'
@@ -35,6 +46,9 @@ export interface FurnitureItem {
     | 'drawing_board'
     | 'qa_rig'
     | 'arcade'
+    | 'pinball'
+    | 'foosball'
+    | 'vending_machine'
     | 'cat_bed';
   tx: number;
   ty: number;
@@ -62,8 +76,8 @@ export const ROOMS: RoomRect[] = [
     h: 7,
     label: '老板办公室',
     accent: '#D97757',
-    floorTint: '#F8EAD8',
-    rugColor: '#E5B299',
+    floorTint: '#F2DCBE',
+    rugColor: '#D98E73',
   },
   {
     id: 'hq',
@@ -73,8 +87,8 @@ export const ROOMS: RoomRect[] = [
     h: 7,
     label: '总指挥中心 HQ',
     accent: '#E07A5F',
-    floorTint: '#F5E7CE',
-    rugColor: '#E8C589',
+    floorTint: '#F3DFC1',
+    rugColor: '#E4B86D',
   },
   {
     id: 'meeting_room',
@@ -84,8 +98,8 @@ export const ROOMS: RoomRect[] = [
     h: 7,
     label: '会议室',
     accent: '#D49B4B',
-    floorTint: '#FAF1DC',
-    rugColor: '#DFC79A',
+    floorTint: '#F6E8CC',
+    rugColor: '#CFAF7D',
   },
   {
     id: 'architecture',
@@ -95,8 +109,8 @@ export const ROOMS: RoomRect[] = [
     h: 8,
     label: '架构设计部',
     accent: '#4A7C9B',
-    floorTint: '#E9F1F5',
-    rugColor: '#BFD6E3',
+    floorTint: '#EAE3D5',
+    rugColor: '#8EB5CC',
   },
   {
     id: 'engineering',
@@ -106,8 +120,8 @@ export const ROOMS: RoomRect[] = [
     h: 8,
     label: '软件开发部',
     accent: '#5B8E7D',
-    floorTint: '#EAF3ED',
-    rugColor: '#BBD8C9',
+    floorTint: '#EDE4D3',
+    rugColor: '#88BEA6',
   },
   {
     id: 'design',
@@ -117,8 +131,8 @@ export const ROOMS: RoomRect[] = [
     h: 8,
     label: '创意设计部',
     accent: '#E2849B',
-    floorTint: '#FCEFF3',
-    rugColor: '#F3C5D2',
+    floorTint: '#F4E6E8',
+    rugColor: '#E8A5B8',
   },
   {
     id: 'research',
@@ -128,8 +142,8 @@ export const ROOMS: RoomRect[] = [
     h: 9,
     label: '情报研究部',
     accent: '#7B6D8D',
-    floorTint: '#F0ECF5',
-    rugColor: '#CCC2DB',
+    floorTint: '#ECE6EE',
+    rugColor: '#B19FC8',
   },
   {
     id: 'qa',
@@ -139,8 +153,8 @@ export const ROOMS: RoomRect[] = [
     h: 9,
     label: '测试与 QA 部',
     accent: '#4EA885',
-    floorTint: '#E6F5EE',
-    rugColor: '#B4DFCB',
+    floorTint: '#E1ECE7',
+    rugColor: '#84C9AB',
   },
   {
     id: 'security_review',
@@ -150,7 +164,8 @@ export const ROOMS: RoomRect[] = [
     h: 4,
     label: '代码审查与安全部',
     accent: '#C86D51',
-    floorTint: '#F7ECE8',
+    floorTint: '#EFE3DC',
+    rugColor: '#D69984',
   },
   {
     id: 'docs',
@@ -160,7 +175,8 @@ export const ROOMS: RoomRect[] = [
     h: 4,
     label: '文档与知识部',
     accent: '#B58E52',
-    floorTint: '#F8F2E4',
+    floorTint: '#F3EBD8',
+    rugColor: '#D1B27A',
   },
   {
     id: 'devops',
@@ -170,7 +186,8 @@ export const ROOMS: RoomRect[] = [
     h: 4,
     label: '运维与部署部',
     accent: '#5C768D',
-    floorTint: '#ECF1F6',
+    floorTint: '#DFE6EE',
+    rugColor: '#91ABC2',
   },
   {
     id: 'lounge',
@@ -180,60 +197,90 @@ export const ROOMS: RoomRect[] = [
     h: 4,
     label: '温馨休息区',
     accent: '#8DAA6D',
-    floorTint: '#EEF6E7',
-    rugColor: '#C5DCAC',
+    floorTint: '#E8F0DF',
+    rugColor: '#A9C887',
   },
+];
+
+/** Industrial charcoal-framed glass partitions separating major studio wings */
+export const GLASS_PARTITIONS: GlassPartition[] = [
+  // Top wing divider (Boss / HQ / Meeting)
+  { x1: 10.5, y1: 1, x2: 10.5, y2: 8, doorStart: 4.5, doorEnd: 6.5 },
+  { x1: 22.5, y1: 1, x2: 22.5, y2: 8, doorStart: 4.5, doorEnd: 6.5 },
+  // Horizontal corridor glass wall below top wing
+  { x1: 1, y1: 8.5, x2: 35, y2: 8.5, doorStart: 15, doorEnd: 18 },
+  // Mid wing vertical dividers (Architecture / Engineering / Design)
+  { x1: 10.5, y1: 9, x2: 10.5, y2: 17, doorStart: 12, doorEnd: 14 },
+  { x1: 25.5, y1: 9, x2: 25.5, y2: 17, doorStart: 12, doorEnd: 14 },
+  // Lower wing corridor glass wall
+  { x1: 1, y1: 17.5, x2: 26, y2: 17.5, doorStart: 13, doorEnd: 16 },
+  // Bottom wing dividers
+  { x1: 9.5, y1: 18, x2: 9.5, y2: 27, doorStart: 21, doorEnd: 23 },
+  { x1: 18.5, y1: 18, x2: 18.5, y2: 27, doorStart: 20, doorEnd: 22 },
+  { x1: 26.5, y1: 18, x2: 26.5, y2: 27, doorStart: 23, doorEnd: 25 },
 ];
 
 export const FURNITURE: FurnitureItem[] = [
   // Boss Office
   { id: 'f-boss-desk', kind: 'boss_desk', tx: 4, ty: 3, roomId: 'boss_office' },
   { id: 'f-boss-book', kind: 'bookshelf', tx: 2, ty: 2, roomId: 'boss_office' },
+  { id: 'f-boss-sofa', kind: 'sofa', tx: 7, ty: 5, roomId: 'boss_office' },
   { id: 'f-boss-plant', kind: 'plant', tx: 8, ty: 2, roomId: 'boss_office' },
   // HQ
   { id: 'f-hq-desk1', kind: 'desk_dual', tx: 14, ty: 3, roomId: 'hq' },
+  { id: 'f-hq-desk2', kind: 'desk_dual', tx: 17, ty: 5, roomId: 'hq' },
   { id: 'f-hq-wb', kind: 'whiteboard', tx: 19, ty: 2, roomId: 'hq' },
   { id: 'f-hq-plant', kind: 'plant', tx: 12, ty: 2, roomId: 'hq' },
+  { id: 'f-hq-cooler', kind: 'water_cooler', tx: 21, ty: 2, roomId: 'hq' },
   // Meeting Room
   { id: 'f-meet-tbl', kind: 'meeting_table', tx: 28, ty: 4, roomId: 'meeting_room' },
   { id: 'f-meet-wb', kind: 'whiteboard', tx: 26, ty: 2, roomId: 'meeting_room' },
-  { id: 'f-meet-plant', kind: 'plant', tx: 33, ty: 2, roomId: 'meeting_room' },
+  { id: 'f-meet-vending', kind: 'vending_machine', tx: 33, ty: 2, roomId: 'meeting_room' },
+  { id: 'f-meet-plant', kind: 'plant', tx: 24, ty: 2, roomId: 'meeting_room' },
   // Architecture
   { id: 'f-arch-desk', kind: 'desk_dual', tx: 4, ty: 12, roomId: 'architecture' },
+  { id: 'f-arch-desk2', kind: 'desk_single', tx: 7, ty: 14, roomId: 'architecture' },
   { id: 'f-arch-wb', kind: 'whiteboard', tx: 7, ty: 10, roomId: 'architecture' },
   { id: 'f-arch-book', kind: 'bookshelf', tx: 2, ty: 10, roomId: 'architecture' },
-  // Engineering
+  // Engineering (dense bustling workstation row + foosball table in atrium!)
   { id: 'f-eng-d1', kind: 'desk_dual', tx: 13, ty: 11, roomId: 'engineering' },
   { id: 'f-eng-d2', kind: 'desk_dual', tx: 18, ty: 11, roomId: 'engineering' },
   { id: 'f-eng-d3', kind: 'desk_dual', tx: 13, ty: 14, roomId: 'engineering' },
   { id: 'f-eng-d4', kind: 'desk_dual', tx: 21, ty: 14, roomId: 'engineering' },
+  { id: 'f-eng-foos', kind: 'foosball', tx: 17, ty: 15, roomId: 'engineering' },
   { id: 'f-eng-plant', kind: 'plant', tx: 23, ty: 10, roomId: 'engineering' },
   // Design
   { id: 'f-des-board', kind: 'drawing_board', tx: 29, ty: 12, roomId: 'design' },
-  { id: 'f-des-desk', kind: 'desk_single', tx: 32, ty: 14, roomId: 'design' },
+  { id: 'f-des-desk', kind: 'desk_dual', tx: 32, ty: 14, roomId: 'design' },
+  { id: 'f-des-book', kind: 'bookshelf', tx: 33, ty: 10, roomId: 'design' },
   { id: 'f-des-plant', kind: 'plant', tx: 27, ty: 10, roomId: 'design' },
   // Research
   { id: 'f-res-book1', kind: 'bookshelf', tx: 2, ty: 19, roomId: 'research' },
   { id: 'f-res-book2', kind: 'bookshelf', tx: 4, ty: 19, roomId: 'research' },
   { id: 'f-res-desk', kind: 'desk_dual', tx: 4, ty: 22, roomId: 'research' },
+  { id: 'f-res-plant', kind: 'plant', tx: 7, ty: 25, roomId: 'research' },
   // QA
   { id: 'f-qa-rig1', kind: 'qa_rig', tx: 12, ty: 21, roomId: 'qa' },
   { id: 'f-qa-rig2', kind: 'qa_rig', tx: 15, ty: 23, roomId: 'qa' },
+  { id: 'f-qa-wb', kind: 'whiteboard', tx: 14, ty: 19, roomId: 'qa' },
   // Security Review
-  { id: 'f-sec-desk', kind: 'desk_single', tx: 22, ty: 19, roomId: 'security_review' },
+  { id: 'f-sec-desk', kind: 'desk_dual', tx: 22, ty: 19, roomId: 'security_review' },
+  { id: 'f-sec-plant', kind: 'plant', tx: 24, ty: 20, roomId: 'security_review' },
   // Docs
   { id: 'f-docs-desk', kind: 'desk_single', tx: 22, ty: 24, roomId: 'docs' },
   { id: 'f-docs-book', kind: 'bookshelf', tx: 20, ty: 24, roomId: 'docs' },
   // DevOps
   { id: 'f-ops-srv', kind: 'server_rack', tx: 33, ty: 19, roomId: 'devops' },
-  { id: 'f-ops-desk', kind: 'desk_dual', tx: 29, ty: 19, roomId: 'devops' },
-  // Cozy Lounge
-  { id: 'f-lng-sofa', kind: 'sofa', tx: 29, ty: 24, roomId: 'lounge' },
+  { id: 'f-ops-srv2', kind: 'server_rack', tx: 31, ty: 19, roomId: 'devops' },
+  { id: 'f-ops-desk', kind: 'desk_dual', tx: 29, ty: 20, roomId: 'devops' },
+  // Cozy Arcade & Break Lounge
+  { id: 'f-lng-sofa', kind: 'sofa_corner', tx: 28, ty: 24, roomId: 'lounge' },
   { id: 'f-lng-coffee', kind: 'coffee_bar', tx: 33, ty: 24, roomId: 'lounge' },
   { id: 'f-lng-cooler', kind: 'water_cooler', tx: 31, ty: 24, roomId: 'lounge' },
-  { id: 'f-lng-snack', kind: 'snack_table', tx: 28, ty: 26, roomId: 'lounge' },
+  { id: 'f-lng-snack', kind: 'snack_table', tx: 29, ty: 26, roomId: 'lounge' },
+  { id: 'f-lng-pinball', kind: 'pinball', tx: 31, ty: 26, roomId: 'lounge' },
   { id: 'f-lng-arcade', kind: 'arcade', tx: 34, ty: 26, roomId: 'lounge' },
-  { id: 'f-lng-cat', kind: 'cat_bed', tx: 32, ty: 26, roomId: 'lounge' },
+  { id: 'f-lng-cat', kind: 'cat_bed', tx: 27, ty: 26, roomId: 'lounge' },
 ];
 
 export const SEAT_ANCHORS: SeatAnchor[] = [
@@ -256,17 +303,17 @@ export const SEAT_ANCHORS: SeatAnchor[] = [
   { id: 'seat-qa-2', roomId: 'qa', tx: 15, ty: 24, kind: 'work' },
   { id: 'seat-sec-1', roomId: 'security_review', tx: 22, ty: 20, kind: 'work' },
   { id: 'seat-docs-1', roomId: 'docs', tx: 22, ty: 25, kind: 'work' },
-  { id: 'seat-ops-1', roomId: 'devops', tx: 29, ty: 20, kind: 'work' },
+  { id: 'seat-ops-1', roomId: 'devops', tx: 29, ty: 21, kind: 'work' },
   { id: 'seat-lng-1', roomId: 'lounge', tx: 28, ty: 25, kind: 'lounge' },
-  { id: 'seat-lng-2', roomId: 'lounge', tx: 30, ty: 26, kind: 'lounge' },
+  { id: 'seat-lng-2', roomId: 'lounge', tx: 30, ty: 25, kind: 'lounge' },
   { id: 'seat-lng-3', roomId: 'lounge', tx: 33, ty: 25, kind: 'lounge' },
-  { id: 'seat-lng-4', roomId: 'lounge', tx: 26, ty: 22, kind: 'lounge' },
+  { id: 'seat-lng-4', roomId: 'lounge', tx: 25, ty: 22, kind: 'lounge' },
   { id: 'seat-lng-5', roomId: 'lounge', tx: 21, ty: 8, kind: 'lounge' },
   { id: 'seat-lng-6', roomId: 'lounge', tx: 14, ty: 8, kind: 'lounge' },
   { id: 'seat-lng-7', roomId: 'lounge', tx: 10, ty: 15, kind: 'lounge' },
-  { id: 'seat-lng-8', roomId: 'lounge', tx: 18, ty: 17, kind: 'lounge' },
-  { id: 'seat-lng-9', roomId: 'lounge', tx: 25, ty: 17, kind: 'lounge' },
-  { id: 'seat-lng-10', roomId: 'lounge', tx: 9, ty: 24, kind: 'lounge' },
+  { id: 'seat-lng-8', roomId: 'lounge', tx: 18, ty: 16, kind: 'lounge' },
+  { id: 'seat-lng-9', roomId: 'lounge', tx: 25, ty: 16, kind: 'lounge' },
+  { id: 'seat-lng-10', roomId: 'lounge', tx: 8, ty: 24, kind: 'lounge' },
   { id: 'seat-boss-1', roomId: 'boss_office', tx: 4, ty: 4, kind: 'work' },
 ];
 

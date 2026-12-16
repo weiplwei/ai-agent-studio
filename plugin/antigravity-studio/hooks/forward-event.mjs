@@ -14,6 +14,9 @@ function resolveServerEntry() {
     candidates.push(process.env.STUDIO_SERVER_ENTRY);
   }
   const here = path.dirname(fileURLToPath(import.meta.url));
+  // Self-contained plugin bundle layout: <plugin>/hooks/forward-event.mjs -> <plugin>/dist/server.mjs
+  candidates.push(path.resolve(here, '..', 'dist', 'server.mjs'));
+
   const pathsFile = path.join(here, 'studio-paths.json');
   try {
     if (fs.existsSync(pathsFile)) {
@@ -42,7 +45,6 @@ function tryAutoStartStudio(hookEventName) {
   const serverEntry = resolveServerEntry();
   if (!serverEntry) return;
 
-  // Throttle concurrent auto-launches across parallel hook calls
   try {
     if (fs.existsSync(LOCK_PATH)) {
       const rawTs = Number(fs.readFileSync(LOCK_PATH, 'utf8').trim());
@@ -52,12 +54,15 @@ function tryAutoStartStudio(hookEventName) {
     }
     fs.writeFileSync(LOCK_PATH, String(Date.now()), 'utf8');
   } catch {
-    // Continue even if lockfile write fails
+    // ignore lock write failure
   }
+
+  const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const bundledWebDir = path.join(pluginRoot, 'web');
 
   try {
     const child = spawn(process.execPath, [serverEntry, '--host-bound'], {
-      cwd: path.resolve(path.dirname(serverEntry), '..', '..', '..'),
+      cwd: pluginRoot,
       detached: true,
       stdio: 'ignore',
       windowsHide: true,
@@ -65,6 +70,9 @@ function tryAutoStartStudio(hookEventName) {
         ...process.env,
         STUDIO_HOST_BOUND: '1',
         STUDIO_WATCH_LS_ADDRESS: process.env.ANTIGRAVITY_LS_ADDRESS || '',
+        ...(fs.existsSync(path.join(bundledWebDir, 'index.html'))
+          ? { STUDIO_WEB_DIST_DIR: bundledWebDir }
+          : {}),
       },
     });
     child.unref();
@@ -104,7 +112,6 @@ async function main() {
       tryAutoStartStudio(hookEventName);
     }
   } catch {
-    // Studio server is not running yet -> auto-launch it bound to Antigravity's lifecycle
     tryAutoStartStudio(hookEventName);
   } finally {
     clearTimeout(timer);

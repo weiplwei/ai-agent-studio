@@ -14,11 +14,13 @@
     "dev": "tsx watch packages/server/src/index.ts",
     "dev:web": "npm run dev -w @studio/web",
     "start": "node packages/server/dist/index.js",
+    "package:plugin": "node scripts/package-plugin.mjs",
     "typecheck": "npm run typecheck -w @studio/shared && npm run typecheck -w @studio/server && npm run typecheck -w @studio/web && npm run typecheck -w @studio/mcp-app",
     "test": "vitest run"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",
+    "esbuild": "^0.28.2",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
     "vitest": "^2.1.8"

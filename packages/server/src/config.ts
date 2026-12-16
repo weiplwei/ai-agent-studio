@@ -21,11 +21,12 @@ export interface ServerConfig {
 }
 
 export function resolveRootDir(): string {
-  // Works from both packages/server/src (tsx) and packages/server/dist (node)
+  // Works from repo src/dist, as well as self-contained plugin dist/ or sidecars/studio/
   const candidates = [
     process.cwd(),
-    path.resolve(import.meta.dirname, '..', '..', '..'),
+    path.resolve(import.meta.dirname, '..'),
     path.resolve(import.meta.dirname, '..', '..'),
+    path.resolve(import.meta.dirname, '..', '..', '..'),
   ];
   for (const dir of candidates) {
     if (fs.existsSync(path.join(dir, 'config', 'studio.default.json'))) {
@@ -33,6 +34,23 @@ export function resolveRootDir(): string {
     }
   }
   return process.cwd();
+}
+
+function resolveDefaultWebDistDir(rootDir: string): string {
+  const envDir = process.env.STUDIO_WEB_DIST_DIR?.trim();
+  const candidates = [
+    envDir,
+    path.resolve(import.meta.dirname, '..', 'web'),
+    path.resolve(import.meta.dirname, '..', '..', 'web'),
+    path.join(rootDir, 'packages', 'web', 'dist'),
+  ].filter((x): x is string => Boolean(x));
+
+  for (const dir of candidates) {
+    if (fs.existsSync(path.join(dir, 'index.html'))) {
+      return dir;
+    }
+  }
+  return path.join(rootDir, 'packages', 'web', 'dist');
 }
 
 function readJsonSafe<T>(filePath: string): Partial<T> | null {
@@ -96,7 +114,7 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
         ...(routingJson?.escalationPolicy ?? {}),
       },
     },
-    webDistDir: overrides.webDistDir ?? path.join(rootDir, 'packages', 'web', 'dist'),
+    webDistDir: overrides.webDistDir ?? resolveDefaultWebDistDir(rootDir),
   };
 
   return cfg;

@@ -9,6 +9,7 @@ export interface ChibiDrawParams {
   avatarStyle?: AvatarStyle;
   facingLeft?: boolean;
   isTopExecutive?: boolean;
+  stepProgress?: { completed: number; total: number } | null;
   workState: AgentWorkState;
   isLiveBound: boolean;
   isSelected: boolean;
@@ -266,7 +267,7 @@ function renderCrossPetSprite(
       ? Math.abs(Math.sin(nowMs * 0.015)) * -4
       : Math.sin(nowMs * 0.004) * 1.2;
 
-  const targetH = 68;
+  const targetH = 74;
   const ratio = sprite.naturalWidth / Math.max(1, sprite.naturalHeight);
   const targetW = targetH * ratio;
 
@@ -277,28 +278,32 @@ function renderCrossPetSprite(
     ctx.strokeStyle = '#E9A83B';
     ctx.lineWidth = 2.4;
     ctx.beginPath();
-    ctx.ellipse(x, y + 8, 25, 11.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(x, y + 8, 26, 12, 0, 0, Math.PI * 2);
     ctx.stroke();
   }
   if (isSelected) {
     ctx.strokeStyle = '#E07A5F';
     ctx.lineWidth = 2.5;
     ctx.beginPath();
-    ctx.ellipse(x, y + 8, 22, 10, 0, 0, Math.PI * 2);
+    ctx.ellipse(x, y + 8, 23, 10.5, 0, 0, Math.PI * 2);
     ctx.stroke();
   }
   if (isLiveBound) {
     ctx.strokeStyle = p.isDemo ? '#E9A83B' : '#4EA885';
     ctx.lineWidth = 2.2;
     ctx.beginPath();
-    ctx.ellipse(x, y + 8, 18, 8.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(x, y + 8, 19, 9, 0, 0, Math.PI * 2);
     ctx.stroke();
   }
 
-  // Soft shadow
+  // Dual-layer soft contact shadow on honey oak planks
+  ctx.fillStyle = 'rgba(61, 44, 33, 0.14)';
+  ctx.beginPath();
+  ctx.ellipse(x, y + 8, 18, 8, 0, 0, Math.PI * 2);
+  ctx.fill();
   ctx.fillStyle = 'rgba(61, 44, 33, 0.22)';
   ctx.beginPath();
-  ctx.ellipse(x, y + 8, 15, 6.5, 0, 0, Math.PI * 2);
+  ctx.ellipse(x, y + 8, 12, 5.2, 0, 0, Math.PI * 2);
   ctx.fill();
 
   // Draw CrossPet WebP anchored at feet (y + 10)
@@ -310,7 +315,15 @@ function renderCrossPetSprite(
   ctx.drawImage(sprite, -targetW / 2, -targetH, targetW, targetH);
   ctx.restore();
 
-  renderOverheadBadge(ctx, x, y - targetH - 6 + bounce, workState, isLiveBound, nowMs, reducedMotion);
+  // Floating Zzz particles when resting idle in lounge
+  if (!isLiveBound && workState === 'idle' && !reducedMotion && Math.floor(nowMs / 1600) % 12 === 11) {
+    const zFloat = (nowMs * 0.02) % 14;
+    ctx.font = '700 10px sans-serif';
+    ctx.fillStyle = 'rgba(92, 118, 141, 0.85)';
+    ctx.fillText('Zzz', x + 16, y - targetH + 14 - zFloat);
+  }
+
+  renderOverheadBadge(ctx, x, y - targetH - 6 + bounce, workState, isLiveBound, nowMs, reducedMotion, p.stepProgress);
   renderNamePill(ctx, x, y + 2, p.name, isLiveBound, isSelected, p.isTopExecutive);
   ctx.restore();
 }
@@ -359,6 +372,7 @@ function renderOverheadBadge(
   isLiveBound: boolean,
   nowMs: number,
   reducedMotion: boolean,
+  stepProgress?: { completed: number; total: number } | null,
 ): void {
   if (!isLiveBound && state === 'idle') {
     return;
@@ -452,5 +466,14 @@ function renderOverheadBadge(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(symbol, x, by - 2);
+
+  // Real step checklist mini progress bar ONLY when update_steps reported real counts
+  if (stepProgress && stepProgress.total > 0) {
+    const pct = Math.max(0, Math.min(1, stepProgress.completed / stepProgress.total));
+    ctx.fillStyle = 'rgba(61, 44, 33, 0.25)';
+    ctx.fillRect(x - 11, by + 9, 22, 3);
+    ctx.fillStyle = '#4EA885';
+    ctx.fillRect(x - 11, by + 9, Math.round(22 * pct), 3);
+  }
   ctx.restore();
 }

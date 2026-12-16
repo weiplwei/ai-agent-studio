@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#F6E6CE"/>
+      <stop offset="100%" stop-color="#E8C69A"/>
+    </linearGradient>
+    <linearGradient id="roof" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#E07A5F"/>
+      <stop offset="100%" stop-color="#C85D43"/>
+    </linearGradient>
+  </defs>
+  <rect x="6" y="6" width="116" height="116" rx="28" fill="url(#bg)" stroke="#6D4C36" stroke-width="4"/>
+  <!-- Isometric Studio House -->
+  <polygon points="64,24 104,46 64,68 24,46" fill="url(#roof)" stroke="#4A3525" stroke-width="3" stroke-linejoin="round"/>
+  <polygon points="24,46 64,68 64,102 24,80" fill="#F3EDE2" stroke="#4A3525" stroke-width="3" stroke-linejoin="round"/>
+  <polygon points="104,46 64,68 64,102 104,80" fill="#DCE8F2" stroke="#4A3525" stroke-width="3" stroke-linejoin="round"/>
+  <!-- Cozy Glowing Window & Monitor -->
+  <polygon points="34,58 54,69 54,84 34,73" fill="#89CFF0" stroke="#334155" stroke-width="2.5"/>
+  <polygon points="74,69 94,58 94,73 74,84" fill="#A7F3D0" stroke="#334155" stroke-width="2.5"/>
+  <!-- Four-point Antigravity Sparkle -->
+  <path d="M64 34 L67.5 42.5 L76 46 L67.5 49.5 L64 58 L60.5 49.5 L52 46 L60.5 42.5 Z" fill="#FFF7D6"/>
+</svg>

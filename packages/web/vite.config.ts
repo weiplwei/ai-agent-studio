@@ -21,6 +21,16 @@ export default defineConfig(({ mode }) => {
       emptyOutDir: true,
       copyPublicDir: !isSingle,
       sourcemap: false,
+      rollupOptions: isSingle
+        ? undefined
+        : {
+            output: {
+              manualChunks: {
+                react: ['react', 'react-dom'],
+                extapps: ['@modelcontextprotocol/ext-apps'],
+              },
+            },
+          },
     },
   };
 });
