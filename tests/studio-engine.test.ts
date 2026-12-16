@@ -1,0 +1,124 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { DEFAULT_MODEL_ROUTING_POLICY, type StudioCapabilities, type StudioSettings } from '@studio/shared';
+import { JsonStore } from '../packages/server/src/storage/json-store.js';
+import { StudioEventBus } from '../packages/server/src/core/event-bus.js';
+import { StudioEngine } from '../packages/server/src/core/studio-engine.js';
+import { normalizeHookPayload } from '../packages/server/src/adapters/hook-adapter.js';
+
+const tempDirs: string[] = [];
+afterEach(() => {
+  for (const d of tempDirs.splice(0)) {
+    fs.rmSync(d, { recursive: true, force: true });
+  }
+});
+
+const DEFAULT_SETTINGS: StudioSettings = {
+  maxConcurrency: 4,
+  maxVisibleAgents: 18,
+  officeTheme: 'warm_oak',
+  dayNightMode: 'auto',
+  weather: 'clear',
+  lowPerformanceMode: false,
+  reducedMotion: false,
+  muted: true,
+  showDecorProps: true,
+  showPet: true,
+};
+
+const DUMMY_CAPS: StudioCapabilities = {
+  transcriptWatcher: { available: true, reason: 'ok' },
+  hookIngest: { available: true, reason: 'ok' },
+  conversationApi: { available: false, reason: 'standalone' },
+  taskDispatch: { available: false, reason: 'standalone' },
+  taskCancel: { available: false, reason: 'unsupported' },
+  approvalAction: { available: false, reason: 'never bypass' },
+  gitInspection: { available: true, reason: 'ok' },
+  mcpApp: { available: true, reason: 'ok' },
+};
+
+describe('StudioEngine & HookAdapter', () => {
+  it('deduplicates hook events, tracks approval alerts, persists live data across restarts, and isolates Demo mode', () => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-data-'));
+    tempDirs.push(dataDir);
+
+    const store = new JsonStore(dataDir);
+    const bus = new StudioEventBus();
+    const engine = new StudioEngine({
+      store,
+      defaultSettings: DEFAULT_SETTINGS,
+      defaultRouting: DEFAULT_MODEL_ROUTING_POLICY,
+      capabilities: DUMMY_CAPS,
+    });
+    bus.on('studio_event', (e) => engine.applyEvent(e));
+
+    // Create a real project and task
+    const proj = engine.createProject({ name: '真实项目 A', workspacePath: dataDir, description: 'test' });
+    const t1 = engine.createTask({ projectId: proj.id, title: '第一步', prompt: 'design' });
+    const t2 = engine.createTask({ projectId: proj.id, title: '第二步', prompt: 'build', dependencies: [t1.id] });
+    expect(t2.status).toBe('blocked');
+    engine.updateTask(t1.id, { status: 'completed' });
+    expect(engine.getSnapshot('live').tasks.find((t) => t.id === t2.id)?.status).toBe('queued');
+
+    // Ingest hook events + duplicate check
+    const startEv = normalizeHookPayload({
+      conversationId: 'conv-real-1',
+      hookEventName: 'SessionStart',
+      workspacePaths: [dataDir],
+      modelName: 'gemini-4-neon-high',
+      lastUserInput: 'Fix auth bug',
+    });
+    expect(startEv).not.toBeNull();
+    expect(bus.publish(startEv!)).toBe(true);
+    expect(bus.publish(startEv!)).toBe(false); // duplicate dropped
+
+    const askEv = normalizeHookPayload({
+      conversationId: 'conv-real-1',
+      hookEventName: 'PreToolUse',
+      stepIdx: 3,
+      toolCall: { id: 'tc-ask', name: 'ask_question', args: { question: '是否允许写入配置文件？' } },
+    });
+    bus.publish(askEv!);
+
+    let liveSnap = engine.getSnapshot('live');
+    expect(liveSnap.approvals.filter((a) => !a.resolved)).toHaveLength(1);
+    expect(liveSnap.agents[0].workState).toBe('awaiting_approval');
+
+    // Switch to Demo mode and fire demo event — must NOT pollute live state or disk
+    engine.setMode('demo');
+    engine.applyEvent({
+      id: 'demo-1',
+      dedupeKey: 'demo-1',
+      type: 'task.completed',
+      timestamp: new Date().toISOString(),
+      source: 'demo',
+      isDemo: true,
+      conversationId: 'demo-agent-1',
+      deliverableSummary: 'DEMO ONLY DELIVERABLE',
+      isRunning: false,
+    });
+
+    const demoSnap = engine.getSnapshot('demo');
+    expect(demoSnap.isDemo).toBe(true);
+    expect(demoSnap.agents.some((a) => a.conversationId === 'demo-agent-1')).toBe(true);
+
+    liveSnap = engine.getSnapshot('live');
+    expect(liveSnap.isDemo).toBe(false);
+    expect(liveSnap.agents.some((a) => a.conversationId === 'demo-agent-1')).toBe(false);
+
+    // Restart engine from disk and confirm projects, tasks, and history survived while demo data did not
+    const store2 = new JsonStore(dataDir);
+    const engine2 = new StudioEngine({
+      store: store2,
+      defaultSettings: DEFAULT_SETTINGS,
+      defaultRouting: DEFAULT_MODEL_ROUTING_POLICY,
+      capabilities: DUMMY_CAPS,
+    });
+    const restored = engine2.getSnapshot('live');
+    expect(restored.projects.some((p) => p.name === '真实项目 A')).toBe(true);
+    expect(restored.tasks.some((t) => t.id === t2.id)).toBe(true);
+    expect(restored.timeline.some((entry) => entry.summary.includes('DEMO'))).toBe(false);
+  });
+});

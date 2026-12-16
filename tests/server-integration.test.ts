@@ -1,0 +1,94 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import WebSocket from 'ws';
+import { bootStudioServer } from '../packages/server/src/index.js';
+
+const cleanups: Array<() => Promise<void>> = [];
+
+afterEach(async () => {
+  for (const fn of cleanups.splice(0)) {
+    await fn();
+  }
+});
+
+describe('HTTP + WebSocket Server Integration', () => {
+  it('serves health/state, ingests hooks over HTTP, pushes updates via WebSocket, and redacts exports', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-int-'));
+    const dataDir = path.join(tmpRoot, 'data');
+    const brainDir = path.join(tmpRoot, 'brain');
+    fs.mkdirSync(brainDir, { recursive: true });
+
+    const booted = await bootStudioServer({
+      host: '127.0.0.1',
+      port: 0,
+      dataDir,
+      antigravityBrainDir: brainDir,
+      processEnv: {},
+    });
+
+    cleanups.push(async () => {
+      await booted.shutdown();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    });
+
+    const baseUrl = `http://127.0.0.1:${booted.serverHandle.port}`;
+
+    // Health check
+    const healthRes = await fetch(`${baseUrl}/api/health`);
+    expect(healthRes.status).toBe(200);
+    const health = (await healthRes.json()) as { ok: boolean };
+    expect(health.ok).toBe(true);
+
+    // Connect WebSocket and receive initial snapshot
+    const ws = new WebSocket(`ws://127.0.0.1:${booted.serverHandle.port}/ws`);
+    const messages: unknown[] = [];
+    await new Promise<void>((resolve, reject) => {
+      ws.on('message', (buf) => {
+        messages.push(JSON.parse(buf.toString()));
+        if (messages.length === 1) resolve();
+      });
+      ws.on('error', reject);
+    });
+    expect(messages.length).toBeGreaterThanOrEqual(1);
+
+    // Post hook event with a fake secret inside command args -> verify redaction
+    const hookResp = await fetch(`${baseUrl}/api/hooks/event`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        conversationId: 'int-conv-1',
+        hookEventName: 'PreToolUse',
+        stepIdx: 1,
+        modelName: 'gemini-4-carbon-high',
+        toolCall: {
+          id: 'tc-1',
+          name: 'edit_file',
+          args: { Path: 'src/app.ts', note: 'Bearer super-secret-jwt-value-12345' },
+        },
+      }),
+    });
+    expect(hookResp.status).toBe(200);
+
+    // Wait briefly for debounced WS broadcast
+    await new Promise((r) => setTimeout(r, 150));
+
+    const exportRes = await fetch(`${baseUrl}/api/export`);
+    expect(exportRes.status).toBe(200);
+    const exportText = await exportRes.text();
+    expect(exportText).not.toContain('super-secret-jwt-value-12345');
+
+    // Standalone mode must refuse direct task dispatch honestly with HTTP 501
+    const taskRes = await fetch(`${baseUrl}/api/tasks`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Test dispatch', prompt: 'Run check' }),
+    });
+    const taskJson = (await taskRes.json()) as { task: { id: string } };
+    const dispatchRes = await fetch(`${baseUrl}/api/tasks/${taskJson.task.id}/dispatch`, { method: 'POST' });
+    expect(dispatchRes.status).toBe(501);
+
+    ws.close();
+  });
+});

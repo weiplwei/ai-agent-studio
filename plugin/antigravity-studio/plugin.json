@@ -1,0 +1,11 @@
+{
+  "name": "antigravity-studio",
+  "displayName": "AI Agent Studio (Q版虚拟工作室)",
+  "version": "1.0.0",
+  "description": "将 Antigravity 主智能体与 Subagents 转化为 2.5D Q版虚拟工作室；安装为插件后，任务启动自动拉起，反重力关闭自动退出。",
+  "suggestedPrompts": [
+    "打开 AI Agent Studio 虚拟工作室",
+    "查看当前多智能体协作进度与模型消耗",
+    "切换到工作室演示模式预览 Q版动画"
+  ]
+}

@@ -1,0 +1,9 @@
+node_modules/
+dist/
+dist-single/
+data/
+.studio.pid
+*.pid
+*.log
+.DS_Store
+Thumbs.db

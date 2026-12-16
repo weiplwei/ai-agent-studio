@@ -1,0 +1,15 @@
+{
+  "name": "@studio/mcp-app",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "./dist/mcp-server.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.1",
+    "@studio/server": "*",
+    "@studio/shared": "*"
+  }
+}

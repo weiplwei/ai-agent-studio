@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "tiers": {
+    "high": {
+      "label": "高能力模型 (旗舰推理)",
+      "modelAlias": "pro",
+      "preferredModelNames": ["Gemini 4 Neon", "Gemini 4 Carbon"],
+      "suitableFor": [
+        "overall_planning",
+        "architecture_design",
+        "complex_reasoning",
+        "hard_bug",
+        "security_review",
+        "high_risk_decision"
+      ]
+    },
+    "balanced": {
+      "label": "均衡模型 (主力开发)",
+      "modelAlias": "flash",
+      "preferredModelNames": ["Gemini 4 Carbon", "Gemini 4 Hydrogen"],
+      "suitableFor": [
+        "feature_dev",
+        "medium_refactor",
+        "module_impl",
+        "devops_config"
+      ]
+    },
+    "fast": {
+      "label": "快速/低成本模型 (高频辅助)",
+      "modelAlias": "flash_lite",
+      "preferredModelNames": ["Gemini 4 Hydrogen"],
+      "suitableFor": [
+        "web_research",
+        "code_reading",
+        "file_lookup",
+        "log_analysis",
+        "docs_update",
+        "basic_tests",
+        "small_edit"
+      ]
+    }
+  },
+  "escalationPolicy": {
+    "retryThreshold": 2,
+    "escalateOnHighRisk": true,
+    "allowSimpleSingleAgent": true
+  }
+}

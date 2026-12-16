@@ -1,0 +1,21 @@
+{
+  "host": "127.0.0.1",
+  "port": 4318,
+  "antigravityBrainDir": "",
+  "maxVisibleAgents": 18,
+  "maxConcurrency": 4,
+  "recentConversationsLimit": 40,
+  "pollIntervalMs": 1500,
+  "staleActiveWindowMs": 20000,
+  "historyLimit": 400,
+  "uiDefaults": {
+    "officeTheme": "warm_oak",
+    "dayNightMode": "auto",
+    "weather": "clear",
+    "lowPerformanceMode": false,
+    "reducedMotion": false,
+    "muted": true,
+    "showDecorProps": true,
+    "showPet": true
+  }
+}

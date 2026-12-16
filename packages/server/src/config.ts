@@ -1,0 +1,102 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { ModelRoutingPolicy, StudioSettings } from '@studio/shared';
+import { DEFAULT_MODEL_ROUTING_POLICY } from '@studio/shared';
+
+export interface ServerConfig {
+  host: string;
+  port: number;
+  dataDir: string;
+  antigravityBrainDir: string;
+  maxVisibleAgents: number;
+  maxConcurrency: number;
+  recentConversationsLimit: number;
+  pollIntervalMs: number;
+  staleActiveWindowMs: number;
+  historyLimit: number;
+  uiDefaults: Omit<StudioSettings, 'maxConcurrency' | 'maxVisibleAgents'>;
+  modelRouting: ModelRoutingPolicy;
+  webDistDir: string;
+}
+
+export function resolveRootDir(): string {
+  // Works from both packages/server/src (tsx) and packages/server/dist (node)
+  const candidates = [
+    process.cwd(),
+    path.resolve(import.meta.dirname, '..', '..', '..'),
+    path.resolve(import.meta.dirname, '..', '..'),
+  ];
+  for (const dir of candidates) {
+    if (fs.existsSync(path.join(dir, 'config', 'studio.default.json'))) {
+      return dir;
+    }
+  }
+  return process.cwd();
+}
+
+function readJsonSafe<T>(filePath: string): Partial<T> | null {
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    return JSON.parse(fs.readFileSync(filePath, 'utf8')) as Partial<T>;
+  } catch {
+    return null;
+  }
+}
+
+export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig {
+  const rootDir = resolveRootDir();
+  const studioJson = readJsonSafe<Record<string, unknown>>(path.join(rootDir, 'config', 'studio.default.json')) ?? {};
+  const routingJson = readJsonSafe<ModelRoutingPolicy>(path.join(rootDir, 'config', 'model-routing.default.json'));
+
+  const envPort = process.env.STUDIO_PORT ? Number(process.env.STUDIO_PORT) : undefined;
+  const envHost = process.env.STUDIO_HOST;
+  const envBrainDir = process.env.ANTIGRAVITY_BRAIN_DIR;
+  const envDataDir = process.env.STUDIO_DATA_DIR;
+
+  const defaultBrainDir = path.join(os.homedir(), '.gemini', 'antigravity', 'brain');
+  const configuredBrainDir =
+    typeof studioJson.antigravityBrainDir === 'string' && studioJson.antigravityBrainDir.trim()
+      ? studioJson.antigravityBrainDir.trim()
+      : defaultBrainDir;
+
+  const uiDefaultsRaw = (studioJson.uiDefaults ?? {}) as Partial<ServerConfig['uiDefaults']>;
+
+  const cfg: ServerConfig = {
+    host: overrides.host ?? envHost ?? (typeof studioJson.host === 'string' ? studioJson.host : '127.0.0.1'),
+    port: overrides.port ?? (Number.isFinite(envPort) ? envPort! : typeof studioJson.port === 'number' ? studioJson.port : 4318),
+    dataDir: overrides.dataDir ?? envDataDir ?? path.join(rootDir, 'data'),
+    antigravityBrainDir: overrides.antigravityBrainDir ?? envBrainDir ?? configuredBrainDir,
+    maxVisibleAgents: overrides.maxVisibleAgents ?? (typeof studioJson.maxVisibleAgents === 'number' ? studioJson.maxVisibleAgents : 18),
+    maxConcurrency: overrides.maxConcurrency ?? (typeof studioJson.maxConcurrency === 'number' ? studioJson.maxConcurrency : 4),
+    recentConversationsLimit: overrides.recentConversationsLimit ?? (typeof studioJson.recentConversationsLimit === 'number' ? studioJson.recentConversationsLimit : 40),
+    pollIntervalMs: overrides.pollIntervalMs ?? (typeof studioJson.pollIntervalMs === 'number' ? studioJson.pollIntervalMs : 1500),
+    staleActiveWindowMs: overrides.staleActiveWindowMs ?? (typeof studioJson.staleActiveWindowMs === 'number' ? studioJson.staleActiveWindowMs : 20000),
+    historyLimit: overrides.historyLimit ?? (typeof studioJson.historyLimit === 'number' ? studioJson.historyLimit : 400),
+    uiDefaults: {
+      officeTheme: uiDefaultsRaw.officeTheme ?? 'warm_oak',
+      dayNightMode: uiDefaultsRaw.dayNightMode ?? 'auto',
+      weather: uiDefaultsRaw.weather ?? 'clear',
+      lowPerformanceMode: uiDefaultsRaw.lowPerformanceMode ?? false,
+      reducedMotion: uiDefaultsRaw.reducedMotion ?? false,
+      muted: uiDefaultsRaw.muted ?? true,
+      showDecorProps: uiDefaultsRaw.showDecorProps ?? true,
+      showPet: uiDefaultsRaw.showPet ?? true,
+    },
+    modelRouting: {
+      ...DEFAULT_MODEL_ROUTING_POLICY,
+      ...(routingJson ?? {}),
+      tiers: {
+        ...DEFAULT_MODEL_ROUTING_POLICY.tiers,
+        ...(routingJson?.tiers ?? {}),
+      },
+      escalationPolicy: {
+        ...DEFAULT_MODEL_ROUTING_POLICY.escalationPolicy,
+        ...(routingJson?.escalationPolicy ?? {}),
+      },
+    },
+    webDistDir: overrides.webDistDir ?? path.join(rootDir, 'packages', 'web', 'dist'),
+  };
+
+  return cfg;
+}

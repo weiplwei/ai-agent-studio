@@ -1,0 +1,271 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import {
+  CallToolRequestSchema,
+  ListResourcesRequestSchema,
+  ListToolsRequestSchema,
+  ReadResourceRequestSchema,
+} from '@modelcontextprotocol/sdk/types.js';
+import type { StudioSnapshot } from '@studio/shared';
+import { bootStudioServer, HostLivenessGuard } from '@studio/server';
+
+const APP_URI = 'ui://antigravity-studio/app.html';
+const STUDIO_HTTP_URL = process.env.STUDIO_HTTP_URL || 'http://127.0.0.1:4318';
+
+type BootedServer = Awaited<ReturnType<typeof bootStudioServer>>;
+let embeddedServer: BootedServer | null = null;
+
+function resolveSingleFileHtmlPath(): string | null {
+  const candidates = [
+    process.env.STUDIO_APP_HTML,
+    path.resolve(import.meta.dirname, '..', '..', 'web', 'dist-single', 'index.html'),
+    path.resolve(process.cwd(), 'packages', 'web', 'dist-single', 'index.html'),
+  ].filter((x): x is string => Boolean(x));
+
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  return null;
+}
+
+async function isStudioHealthy(): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 350);
+  try {
+    const resp = await fetch(`${STUDIO_HTTP_URL}/api/health`, { signal: controller.signal });
+    return resp.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function ensureEmbeddedServerStarted(): Promise<void> {
+  if (embeddedServer) return;
+  if (await isStudioHealthy()) return;
+
+  try {
+    const url = new URL(STUDIO_HTTP_URL);
+    const port = Number(url.port) || 4318;
+    embeddedServer = await bootStudioServer({
+      host: url.hostname || '127.0.0.1',
+      port,
+      hostBound: true,
+    });
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === 'EADDRINUSE') {
+      // Another instance won the race; proxy to it over HTTP
+      return;
+    }
+    // Non-fatal: MCP server still stays operational and reports reason on tool calls
+    console.error('Failed to auto-boot embedded Studio server:', err);
+  }
+}
+
+async function fetchStudioState(): Promise<{ ok: boolean; snapshot?: StudioSnapshot; error?: string }> {
+  if (embeddedServer) {
+    return { ok: true, snapshot: embeddedServer.engine.getSnapshot() };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 1500);
+  try {
+    const resp = await fetch(`${STUDIO_HTTP_URL}/api/state`, { signal: controller.signal });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const snapshot = (await resp.json()) as StudioSnapshot;
+    return { ok: true, snapshot };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : `无法连接本地 Studio 服务 (${STUDIO_HTTP_URL})`,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function main(): Promise<void> {
+  // Automatically start the Studio server alongside Antigravity if not already running
+  await ensureEmbeddedServerStarted();
+
+  let shuttingDown = false;
+  const shutdownAll = async () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    const forceTimer = setTimeout(() => process.exit(0), 2000);
+    forceTimer.unref?.();
+    try {
+      if (embeddedServer) {
+        const srv = embeddedServer;
+        embeddedServer = null;
+        await srv.shutdown();
+      }
+    } finally {
+      clearTimeout(forceTimer);
+      process.exit(0);
+    }
+  };
+
+  // Couple MCP + embedded Studio lifetime to Antigravity host (stdio EOF & LS /healthz)
+  const guard = new HostLivenessGuard({
+    watchStdin: true,
+    lsAddress: process.env.ANTIGRAVITY_LS_ADDRESS,
+    onExit: () => {
+      void shutdownAll();
+    },
+  });
+  guard.start();
+
+  process.on('SIGINT', () => {
+    guard.stop();
+    void shutdownAll();
+  });
+  process.on('SIGTERM', () => {
+    guard.stop();
+    void shutdownAll();
+  });
+
+  const server = new Server(
+    { name: 'ai-agent-studio', version: '1.0.0' },
+    {
+      capabilities: {
+        tools: {},
+        resources: {},
+      },
+    },
+  );
+
+  server.setRequestHandler(ListResourcesRequestSchema, async () => {
+    return {
+      resources: [
+        {
+          uri: APP_URI,
+          name: 'AI Agent Studio (反重力 Q版虚拟工作室)',
+          description: 'Interactive 2.5D isometric Q-version multi-agent virtual studio UI',
+          mimeType: 'text/html;profile=mcp-app',
+          _meta: {
+            ui: {
+              prefersBorder: false,
+              csp: {
+                connectDomains: ['http://127.0.0.1:4318', 'ws://127.0.0.1:4318'],
+              },
+            },
+          },
+        },
+      ],
+    };
+  });
+
+  server.setRequestHandler(ReadResourceRequestSchema, async (req) => {
+    if (req.params.uri !== APP_URI) {
+      throw new Error(`Unknown resource URI: ${req.params.uri}`);
+    }
+    const htmlPath = resolveSingleFileHtmlPath();
+    if (!htmlPath) {
+      return {
+        contents: [
+          {
+            uri: APP_URI,
+            mimeType: 'text/html;profile=mcp-app',
+            text: `<!doctype html><html><body style="font-family:sans-serif;padding:24px;background:#fdf7ec;color:#3d2c21"><h2>AI Agent Studio 单文件前端未构建</h2><p>请在项目根目录执行 <code>npm run build</code> 后重新打开。</p></body></html>`,
+          },
+        ],
+      };
+    }
+    const html = fs.readFileSync(htmlPath, 'utf8');
+    return {
+      contents: [
+        {
+          uri: APP_URI,
+          mimeType: 'text/html;profile=mcp-app',
+          text: html,
+        },
+      ],
+    };
+  });
+
+  server.setRequestHandler(ListToolsRequestSchema, async () => {
+    return {
+      tools: [
+        {
+          name: 'open_studio',
+          title: 'AI Agent Studio',
+          description: '打开反重力 Q版多智能体虚拟工作室（支持侧栏 Aux Pane 与全屏视图）',
+          inputSchema: {
+            type: 'object',
+            properties: {},
+          },
+          _meta: {
+            ui: {
+              resourceUri: APP_URI,
+              visibility: ['model', 'app'],
+            },
+            'com.google.antigravity/ui': {
+              entrypoints: [
+                { type: 'aux_pane', title: 'AI Agent Studio', hideFloatingComposer: true },
+                { type: 'global', title: 'AI Agent Studio' },
+              ],
+            },
+          },
+        },
+        {
+          name: 'studio_get_state',
+          title: 'Read Studio Snapshot',
+          description: 'App-only tool to fetch live/demo studio snapshot',
+          inputSchema: { type: 'object', properties: {} },
+          _meta: {
+            ui: { visibility: ['app'] },
+          },
+        },
+      ],
+    };
+  });
+
+  server.setRequestHandler(CallToolRequestSchema, async (req) => {
+    const name = req.params.name;
+    if (name === 'open_studio' || name === 'studio_get_state') {
+      await ensureEmbeddedServerStarted();
+      const state = await fetchStudioState();
+      if (!state.ok) {
+        return {
+          content: [
+            {
+              type: 'text',
+              text: `AI Agent Studio 后端服务未在 ${STUDIO_HTTP_URL} 运行 (${state.error})。请检查构建是否完成，或访问 ${STUDIO_HTTP_URL}。`,
+            },
+          ],
+          structuredContent: {
+            error: state.error,
+            studioUrl: STUDIO_HTTP_URL,
+          },
+        };
+      }
+      const snap = state.snapshot!;
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `AI Agent Studio 已连接 (${snap.mode === 'demo' ? '演示模式' : '真实运行模式'})：当前活跃员工 ${snap.metrics.activeAgentsCount}，项目数 ${snap.projects.length}。网页版入口：${STUDIO_HTTP_URL}`,
+          },
+        ],
+        structuredContent: {
+          snapshot: snap,
+        },
+      };
+    }
+
+    throw new Error(`Unknown tool: ${name}`);
+  });
+
+  const transport = new StdioServerTransport();
+  await server.connect(transport);
+}
+
+main().catch((err) => {
+  console.error('MCP App Server error:', err);
+  process.exit(1);
+});

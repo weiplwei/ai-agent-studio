@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "studio": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/../../packages/mcp-app/dist/mcp-server.js"],
+      "env": {
+        "STUDIO_HTTP_URL": "http://127.0.0.1:4318",
+        "STUDIO_APP_HTML": "${PLUGIN_ROOT}/../../packages/web/dist-single/index.html"
+      }
+    }
+  }
+}

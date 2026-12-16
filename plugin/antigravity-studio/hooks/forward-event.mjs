@@ -1,0 +1,118 @@
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const STUDIO_HOOK_URL = process.env.STUDIO_HOOK_URL || 'http://127.0.0.1:4318/api/hooks/event';
+const LOCK_PATH = path.join(os.tmpdir(), 'ai-agent-studio-autostart.lock');
+const AUTOSTART_EVENTS = new Set(['SessionStart', 'PreInvocation', 'PreToolUse']);
+
+function resolveServerEntry() {
+  const candidates = [];
+  if (process.env.STUDIO_SERVER_ENTRY) {
+    candidates.push(process.env.STUDIO_SERVER_ENTRY);
+  }
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const pathsFile = path.join(here, 'studio-paths.json');
+  try {
+    if (fs.existsSync(pathsFile)) {
+      const parsed = JSON.parse(fs.readFileSync(pathsFile, 'utf8'));
+      if (typeof parsed.serverEntry === 'string' && parsed.serverEntry) {
+        candidates.push(parsed.serverEntry);
+      }
+    }
+  } catch {
+    // ignore invalid studio-paths.json
+  }
+  candidates.push(path.resolve(here, '..', '..', '..', 'packages', 'server', 'dist', 'index.js'));
+
+  for (const p of candidates) {
+    try {
+      if (p && fs.existsSync(p)) return p;
+    } catch {
+      // ignore
+    }
+  }
+  return null;
+}
+
+function tryAutoStartStudio(hookEventName) {
+  if (!AUTOSTART_EVENTS.has(hookEventName)) return;
+  const serverEntry = resolveServerEntry();
+  if (!serverEntry) return;
+
+  // Throttle concurrent auto-launches across parallel hook calls
+  try {
+    if (fs.existsSync(LOCK_PATH)) {
+      const rawTs = Number(fs.readFileSync(LOCK_PATH, 'utf8').trim());
+      if (Number.isFinite(rawTs) && Date.now() - rawTs < 6000) {
+        return;
+      }
+    }
+    fs.writeFileSync(LOCK_PATH, String(Date.now()), 'utf8');
+  } catch {
+    // Continue even if lockfile write fails
+  }
+
+  try {
+    const child = spawn(process.execPath, [serverEntry, '--host-bound'], {
+      cwd: path.resolve(path.dirname(serverEntry), '..', '..', '..'),
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+      env: {
+        ...process.env,
+        STUDIO_HOST_BOUND: '1',
+        STUDIO_WATCH_LS_ADDRESS: process.env.ANTIGRAVITY_LS_ADDRESS || '',
+      },
+    });
+    child.unref();
+  } catch {
+    // Strictly fail-open
+  }
+}
+
+async function main() {
+  const chunks = [];
+  for await (const c of process.stdin) {
+    chunks.push(c);
+  }
+  const raw = Buffer.concat(chunks).toString('utf8').trim();
+  if (!raw) return;
+
+  let hookEventName = '';
+  try {
+    const parsed = JSON.parse(raw);
+    if (typeof parsed?.hookEventName === 'string') {
+      hookEventName = parsed.hookEventName;
+    }
+  } catch {
+    // ignore parse errors
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 220);
+  try {
+    const resp = await fetch(STUDIO_HOOK_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: raw,
+      signal: controller.signal,
+    });
+    if (!resp.ok && resp.status >= 500) {
+      tryAutoStartStudio(hookEventName);
+    }
+  } catch {
+    // Studio server is not running yet -> auto-launch it bound to Antigravity's lifecycle
+    tryAutoStartStudio(hookEventName);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+main()
+  .catch(() => {})
+  .finally(() => {
+    process.stdout.write('{}');
+  });
