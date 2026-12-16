@@ -10,7 +10,7 @@ $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
 $pidFile = Join-Path $root ".studio.pid"
-$distEntry = Join-Path $root "packages\server\dist\index.js"
+$distEntry = Join-Path $root "packages\server\dist\cli.js"
 $healthUrl = "http://127.0.0.1:$Port/api/health"
 
 if (-not (Test-Path $distEntry)) {

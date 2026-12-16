@@ -20,6 +20,7 @@ let embeddedServer: BootedServer | null = null;
 function resolveSingleFileHtmlPath(): string | null {
   const candidates = [
     process.env.STUDIO_APP_HTML,
+    path.resolve(import.meta.dirname, '..', 'web', 'dist-single', 'index.html'),
     path.resolve(import.meta.dirname, '..', '..', 'web', 'dist-single', 'index.html'),
     path.resolve(process.cwd(), 'packages', 'web', 'dist-single', 'index.html'),
   ].filter((x): x is string => Boolean(x));

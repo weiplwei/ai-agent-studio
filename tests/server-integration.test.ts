@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -90,5 +91,39 @@ describe('HTTP + WebSocket Server Integration', () => {
     expect(dispatchRes.status).toBe(501);
 
     ws.close();
+  });
+
+  it('ignores occupied extraPorts (EADDRINUSE) without crashing on WebSocketServer error events', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-eaddr-'));
+    const dataDir = path.join(tmpRoot, 'data');
+    const brainDir = path.join(tmpRoot, 'brain');
+    fs.mkdirSync(brainDir, { recursive: true });
+
+    const occupier = http.createServer((_req, res) => {
+      res.writeHead(200);
+      res.end('occupied');
+    });
+    await new Promise<void>((resolve) => occupier.listen(0, '127.0.0.1', () => resolve()));
+    const occupiedPort = (occupier.address() as { port: number }).port;
+
+    const booted = await bootStudioServer({
+      host: '127.0.0.1',
+      port: 0,
+      extraPorts: [occupiedPort],
+      dataDir,
+      antigravityBrainDir: brainDir,
+      processEnv: {},
+    });
+
+    cleanups.push(async () => {
+      await booted.shutdown();
+      await new Promise<void>((resolve) => occupier.close(() => resolve()));
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    });
+
+    const healthRes = await fetch(`http://127.0.0.1:${booted.serverHandle.port}/api/health`);
+    expect(healthRes.status).toBe(200);
+    const body = (await healthRes.json()) as { ok: boolean };
+    expect(body.ok).toBe(true);
   });
 });

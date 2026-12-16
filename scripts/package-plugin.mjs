@@ -27,7 +27,7 @@ console.log('[package:plugin] Bundling self-contained server, sidecar, and MCP s
 
 await Promise.all([
   build({
-    entryPoints: [path.join(rootDir, 'packages', 'server', 'src', 'index.ts')],
+    entryPoints: [path.join(rootDir, 'packages', 'server', 'src', 'cli.ts')],
     outfile: path.join(distPluginDir, 'dist', 'server.mjs'),
     bundle: true,
     platform: 'node',

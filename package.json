@@ -11,9 +11,9 @@
   ],
   "scripts": {
     "build": "npm run build -w @studio/shared && npm run build -w @studio/server && npm run build -w @studio/web && npm run build:singlefile -w @studio/web && npm run build -w @studio/mcp-app",
-    "dev": "tsx watch packages/server/src/index.ts",
+    "dev": "tsx watch packages/server/src/cli.ts",
     "dev:web": "npm run dev -w @studio/web",
-    "start": "node packages/server/dist/index.js",
+    "start": "node packages/server/dist/cli.js",
     "package:plugin": "node scripts/package-plugin.mjs",
     "typecheck": "npm run typecheck -w @studio/shared && npm run typecheck -w @studio/server && npm run typecheck -w @studio/web && npm run typecheck -w @studio/mcp-app",
     "test": "vitest run"

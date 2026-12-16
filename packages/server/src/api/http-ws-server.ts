@@ -378,7 +378,20 @@ export async function startStudioHttpWsServer(opts: {
     }
   });
 
+  // Listen FIRST before attaching WebSocketServer so EADDRINUSE never triggers unhandled ws error events
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(opts.port, opts.host, () => {
+      server.off('error', reject);
+      resolve();
+    });
+  });
+
+  const addr = server.address() as AddressInfo;
   const wss = new WebSocketServer({ server, path: '/ws' });
+  wss.on('error', () => {
+    // Guard against transient socket errors crashing the host-bound process
+  });
 
   const broadcastSnapshot = (snapshot: StudioSnapshot) => {
     const msg = JSON.stringify({ type: 'snapshot', snapshot });
@@ -411,16 +424,6 @@ export async function startStudioHttpWsServer(opts: {
       }
     });
   });
-
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(opts.port, opts.host, () => {
-      server.off('error', reject);
-      resolve();
-    });
-  });
-
-  const addr = server.address() as AddressInfo;
 
   return {
     server,
