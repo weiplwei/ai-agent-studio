@@ -74,6 +74,7 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     staleActiveWindowMs: overrides.staleActiveWindowMs ?? (typeof studioJson.staleActiveWindowMs === 'number' ? studioJson.staleActiveWindowMs : 20000),
     historyLimit: overrides.historyLimit ?? (typeof studioJson.historyLimit === 'number' ? studioJson.historyLimit : 400),
     uiDefaults: {
+      avatarStyle: uiDefaultsRaw.avatarStyle ?? 'crosspet',
       officeTheme: uiDefaultsRaw.officeTheme ?? 'warm_oak',
       dayNightMode: uiDefaultsRaw.dayNightMode ?? 'auto',
       weather: uiDefaultsRaw.weather ?? 'clear',

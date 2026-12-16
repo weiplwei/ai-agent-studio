@@ -18,6 +18,7 @@ afterEach(() => {
 const DEFAULT_SETTINGS: StudioSettings = {
   maxConcurrency: 4,
   maxVisibleAgents: 18,
+  avatarStyle: 'crosspet',
   officeTheme: 'warm_oak',
   dayNightMode: 'auto',
   weather: 'clear',
@@ -120,5 +121,14 @@ describe('StudioEngine & HookAdapter', () => {
     expect(restored.projects.some((p) => p.name === '真实项目 A')).toBe(true);
     expect(restored.tasks.some((t) => t.id === t2.id)).toBe(true);
     expect(restored.timeline.some((entry) => entry.summary.includes('DEMO'))).toBe(false);
+    expect(restored.roster.find((r) => r.id === 'emp-gm')?.appearance.crosspetId).toBe('gemini');
+
+    // Legacy roster.json missing crosspetId should backfill automatically
+    const legacyRoster = structuredClone(restored.roster);
+    delete legacyRoster[0].appearance.crosspetId;
+    store.saveRoster(legacyRoster);
+    const store3 = new JsonStore(dataDir);
+    const loaded3 = store3.loadAll(DEFAULT_SETTINGS, DEFAULT_MODEL_ROUTING_POLICY);
+    expect(loaded3.roster[0].appearance.crosspetId).toBe('gemini');
   });
 });

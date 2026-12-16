@@ -18,6 +18,7 @@ const MIME_TYPES: Record<string, string> = {
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.webp': 'image/webp',
   '.ico': 'image/x-icon',
 };
 
@@ -345,7 +346,13 @@ export async function startStudioHttpWsServer(opts: {
         const resolved = path.resolve(webDistDir, safePath);
         if (resolved.startsWith(path.resolve(webDistDir)) && fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
           const ext = path.extname(resolved).toLowerCase();
-          res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] ?? 'application/octet-stream' });
+          const headers: Record<string, string> = {
+            'Content-Type': MIME_TYPES[ext] ?? 'application/octet-stream',
+          };
+          if (safePath.startsWith('sprites/')) {
+            headers['Cache-Control'] = 'public, max-age=86400';
+          }
+          res.writeHead(200, headers);
           fs.createReadStream(resolved).pipe(res);
           return;
         }

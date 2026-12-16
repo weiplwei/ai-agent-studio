@@ -6,10 +6,12 @@ import {
   xpForNextLevel,
   type AgentInstance,
   type AvatarAppearance,
+  type CrossPetCharacterId,
   type DepartmentId,
   type RosterEmployee,
   type StudioSnapshot,
 } from '@studio/shared';
+import { CROSSPET_CATALOG, getCrossPetSpriteUrl } from '../studio/crosspet-sprites.js';
 import type { SelectedEntity } from '../studio/StudioCanvas.js';
 
 interface EmployeeDrawerProps {
@@ -49,6 +51,7 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
   const [nameDraft, setNameDraft] = useState(roster?.name ?? '');
   const [deptDraft, setDeptDraft] = useState<DepartmentId>(roster?.department ?? 'engineering');
   const [tagDraft, setTagDraft] = useState(roster?.personalityTag ?? '');
+  const [crosspetId, setCrosspetId] = useState<CrossPetCharacterId>(roster?.appearance.crosspetId ?? 'doubao');
   const [hairStyle, setHairStyle] = useState<AvatarAppearance['hairStyle']>(roster?.appearance.hairStyle ?? 'bob');
   const [outfitColor, setOutfitColor] = useState(roster?.appearance.outfitColor ?? '#5B8E7D');
   const [hairColor, setHairColor] = useState(roster?.appearance.hairColor ?? '#3B2F2F');
@@ -69,6 +72,7 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
       personalityTag: tagDraft.trim(),
       appearance: {
         ...roster.appearance,
+        crosspetId,
         hairStyle,
         outfitColor,
         hairColor,
@@ -82,14 +86,25 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
       <aside className="drawer-panel" onClick={(e) => e.stopPropagation()} aria-label="员工详情面板">
         <div className="panel-header">
           <div>
-            <h3 className="panel-title">
-              <span>{agent?.displayName ?? roster?.name}</span>
-              <span className={`status-badge ${agent?.isLive ? 'sage' : ''}`}>
-                {agent ? (agent.isLive ? '● 真实运行中' : '历史/已结束实例') : '空闲 · 未绑定实例'}
-              </span>
-            </h3>
-            <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 3 }}>
-              {roster?.employeeCode ?? 'TMP-SUB'} · {deptMeta.name} · {agent?.roleTitle ?? roster?.roleTitle}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              {roster && snapshot.settings.avatarStyle === 'crosspet' && (
+                <img
+                  src={getCrossPetSpriteUrl(roster.appearance.crosspetId ?? 'doubao', 'idle')}
+                  alt={roster.name}
+                  style={{ width: 42, height: 42, objectFit: 'contain', borderRadius: 10, background: '#FFFDF8', border: '1.5px solid #D9BFA3' }}
+                />
+              )}
+              <div>
+                <h3 className="panel-title">
+                  <span>{agent?.displayName ?? roster?.name}</span>
+                  <span className={`status-badge ${agent?.isLive ? 'sage' : ''}`}>
+                    {agent ? (agent.isLive ? '● 真实运行中' : '历史/已结束实例') : '空闲 · 未绑定实例'}
+                  </span>
+                </h3>
+                <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 3 }}>
+                  {roster?.employeeCode ?? 'TMP-SUB'} · {deptMeta.name} · {agent?.roleTitle ?? roster?.roleTitle}
+                </div>
+              </div>
             </div>
           </div>
           <button type="button" className="cozy-btn" onClick={onClose}>
@@ -305,6 +320,16 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
                   <label style={{ fontSize: 12 }}>
                     性格标签：
                     <input className="cozy-input" style={{ width: '100%', marginTop: 4 }} value={tagDraft} onChange={(e) => setTagDraft(e.target.value)} />
+                  </label>
+                  <label style={{ fontSize: 12 }}>
+                    CrossPet 角色立绘 (CC BY-NC-SA 4.0)：
+                    <select className="cozy-select" style={{ width: '100%', marginTop: 4 }} value={crosspetId} onChange={(e) => setCrosspetId(e.target.value as CrossPetCharacterId)}>
+                      {CROSSPET_CATALOG.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.label} · 适合 {item.roleFit}
+                        </option>
+                      ))}
+                    </select>
                   </label>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
                     <label style={{ fontSize: 11 }}>

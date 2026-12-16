@@ -152,6 +152,7 @@ async function main(): Promise<void> {
               prefersBorder: false,
               csp: {
                 connectDomains: ['http://127.0.0.1:4318', 'ws://127.0.0.1:4318'],
+                resourceDomains: ['http://127.0.0.1:4318'],
               },
             },
           },

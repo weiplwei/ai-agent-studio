@@ -147,6 +147,7 @@ export function createDefaultRoster(): RosterEmployee[] {
       responsibilities: '拆解老板需求、统筹模型策略、派发与验收子任务',
       personalityTag: '沉稳贴心的大管家',
       appearance: {
+        crosspetId: 'gemini',
         hairStyle: 'parted',
         hairColor: '#3B2F2F',
         skinTone: '#FFE0C4',
@@ -170,6 +171,7 @@ export function createDefaultRoster(): RosterEmployee[] {
       responsibilities: '技术选型、模块边界设计、复杂问题攻坚',
       personalityTag: '爱画白板蓝图的思考派',
       appearance: {
+        crosspetId: 'claude-saint',
         hairStyle: 'spiky',
         hairColor: '#4A5568',
         skinTone: '#FFDFC4',
@@ -193,6 +195,7 @@ export function createDefaultRoster(): RosterEmployee[] {
       responsibilities: '界面开发、动画交互、状态管理与修 Bug',
       personalityTag: '键盘敲得飞起的奶茶控',
       appearance: {
+        crosspetId: 'deepseek-hoodie',
         hairStyle: 'bob',
         hairColor: '#5C3D2E',
         skinTone: '#FFE2C8',
@@ -216,6 +219,7 @@ export function createDefaultRoster(): RosterEmployee[] {
       responsibilities: '服务端接口、数据持久化、协议适配与性能优化',
       personalityTag: '半夜三点还在写单测',
       appearance: {
+        crosspetId: 'gpt',
         hairStyle: 'curly',
         hairColor: '#2B2D42',
         skinTone: '#F7D2B5',
@@ -239,6 +243,7 @@ export function createDefaultRoster(): RosterEmployee[] {
       responsibilities: '官方文档检索、代码库探索与技术可行性调研',
       personalityTag: '移动的百科全书',
       appearance: {
+        crosspetId: 'kimi',
         hairStyle: 'ponytail',
         hairColor: '#6D4C41',
         skinTone: '#FFE4CE',
@@ -262,6 +267,7 @@ export function createDefaultRoster(): RosterEmployee[] {
       responsibilities: '自动化测试、边界复现与回归验收',
       personalityTag: '不放过任何边界 Bug',
       appearance: {
+        crosspetId: 'grok',
         hairStyle: 'spiky',
         hairColor: '#8D5524',
         skinTone: '#FFE0C4',
@@ -285,6 +291,7 @@ export function createDefaultRoster(): RosterEmployee[] {
       responsibilities: '安全漏洞排查、敏感信息脱敏与代码质量复核',
       personalityTag: '原则性超强的清单达人',
       appearance: {
+        crosspetId: 'glm',
         hairStyle: 'bun',
         hairColor: '#2E294E',
         skinTone: '#FFE5D4',
@@ -308,6 +315,7 @@ export function createDefaultRoster(): RosterEmployee[] {
       responsibilities: 'UI/UX 配色、场景美术与交互细节打磨',
       personalityTag: '灵感爆棚的配色魔法师',
       appearance: {
+        crosspetId: 'gemini-magician',
         hairStyle: 'bun',
         hairColor: '#D4728C',
         skinTone: '#FFE5D9',
@@ -331,6 +339,7 @@ export function createDefaultRoster(): RosterEmployee[] {
       responsibilities: '整理使用说明、架构文档与项目经验沉淀',
       personalityTag: '喜欢把目录写得整整齐齐',
       appearance: {
+        crosspetId: 'qwen',
         hairStyle: 'bob',
         hairColor: '#5B4636',
         skinTone: '#FFE0C4',
@@ -354,6 +363,7 @@ export function createDefaultRoster(): RosterEmployee[] {
       responsibilities: '环境构建、脚本自动化、服务健康监控',
       personalityTag: '随身带工具箱的稳定器',
       appearance: {
+        crosspetId: 'minimax',
         hairStyle: 'parted',
         hairColor: '#3D405B',
         skinTone: '#F6CFAF',

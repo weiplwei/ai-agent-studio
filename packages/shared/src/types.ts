@@ -44,7 +44,21 @@ export type AgentWorkState =
 export type ReasoningTier = 'Low' | 'Medium' | 'High' | 'Extra High' | '未知';
 export type ModelTierKey = 'high' | 'balanced' | 'fast';
 
+export type CrossPetCharacterId =
+  | 'gemini'
+  | 'claude-saint'
+  | 'deepseek-hoodie'
+  | 'gpt'
+  | 'kimi'
+  | 'grok'
+  | 'glm'
+  | 'gemini-magician'
+  | 'qwen'
+  | 'minimax'
+  | 'doubao';
+
 export interface AvatarAppearance {
+  crosspetId?: CrossPetCharacterId;
   hairStyle: 'bob' | 'spiky' | 'bun' | 'ponytail' | 'parted' | 'curly';
   hairColor: string;
   skinTone: string;
@@ -226,9 +240,12 @@ export type OfficeTheme = 'warm_oak' | 'mint_studio' | 'sunset_loft';
 export type DayNightMode = 'auto' | 'morning' | 'day' | 'sunset' | 'night';
 export type WeatherMode = 'clear' | 'rain' | 'snow' | 'sakura';
 
+export type AvatarStyle = 'crosspet' | 'chibi_vector';
+
 export interface StudioSettings {
   maxConcurrency: number;
   maxVisibleAgents: number;
+  avatarStyle: AvatarStyle;
   officeTheme: OfficeTheme;
   dayNightMode: DayNightMode;
   weather: WeatherMode;

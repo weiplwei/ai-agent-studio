@@ -2,10 +2,12 @@ import React from 'react';
 import {
   DEPARTMENTS,
   ENTERTAINMENT_DISCLAIMER,
+  type AvatarStyle,
   type OfficeTheme,
   type StudioSettings,
   type StudioSnapshot,
 } from '@studio/shared';
+import { getCrossPetSpriteUrl } from '../studio/crosspet-sprites.js';
 
 interface CustomizeModalProps {
   mode: 'customize' | 'achievements';
@@ -67,6 +69,28 @@ export const CustomizeModal: React.FC<CustomizeModalProps> = ({
           ) : (
             <>
               <div className="cozy-card">
+                <h4>角色形象风格</h4>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+                  {([
+                    ['crosspet', '🐱 CrossPet 角色立绘 (CC BY-NC-SA 4.0)'],
+                    ['chibi_vector', '🎨 矢量 Q版小人'],
+                  ] as Array<[AvatarStyle, string]>).map(([styleId, label]) => (
+                    <button
+                      key={styleId}
+                      type="button"
+                      className={`cozy-btn ${settings.avatarStyle === styleId ? 'primary' : ''}`}
+                      onClick={() => onUpdateSettings({ avatarStyle: styleId })}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 6 }}>
+                  CrossPet 角色立绘来自开源项目 lokicorvus/crosspet，遵循 CC BY-NC-SA 4.0（署名 · 非商业性使用 · 相同方式共享）。
+                </div>
+              </div>
+
+              <div className="cozy-card">
                 <h4>办公室主题与装饰</h4>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
                   {([
@@ -118,8 +142,17 @@ export const CustomizeModal: React.FC<CustomizeModalProps> = ({
                         onSelectEmployee(emp.id, emp.boundAgentId);
                       }}
                     >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <strong>{emp.name}</strong>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          {settings.avatarStyle === 'crosspet' && (
+                            <img
+                              src={getCrossPetSpriteUrl(emp.appearance.crosspetId ?? 'doubao', 'idle')}
+                              alt={emp.name}
+                              style={{ width: 28, height: 28, objectFit: 'contain' }}
+                            />
+                          )}
+                          <strong>{emp.name}</strong>
+                        </div>
                         <span className={`status-badge ${emp.boundAgentId ? 'sage' : ''}`}>
                           {emp.boundAgentId ? '在岗' : '空闲'}
                         </span>

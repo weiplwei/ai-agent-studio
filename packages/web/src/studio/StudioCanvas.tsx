@@ -44,6 +44,7 @@ interface ActorRuntime {
   path: GridStep[];
   screenX: number;
   screenY: number;
+  facingLeft: boolean;
   nextWanderAt: number;
 }
 
@@ -55,6 +56,7 @@ interface StudioCanvasProps {
 }
 
 const DEFAULT_OVERFLOW_APPEARANCE: AvatarAppearance = {
+  crosspetId: 'doubao',
   hairStyle: 'parted',
   hairColor: '#4A5568',
   skinTone: '#FFE0C4',
@@ -182,6 +184,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           path: [],
           screenX: scr.x,
           screenY: scr.y,
+          facingLeft: false,
           nextWanderAt: Date.now() + 4000 + idx * 900,
         });
       } else {
@@ -235,6 +238,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           path: [],
           screenX: scr.x,
           screenY: scr.y,
+          facingLeft: false,
           nextWanderAt: Date.now() + 999999,
         });
       } else {
@@ -336,6 +340,9 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           }
         }
         const scr = tileToScreen(actor.tx, actor.ty);
+        if (Math.abs(scr.x - actor.screenX) > 0.25) {
+          actor.facingLeft = scr.x < actor.screenX;
+        }
         actor.screenX = scr.x;
         actor.screenY = scr.y;
       }
@@ -422,6 +429,8 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
             y: a.screenY,
             name: a.name,
             appearance: a.appearance,
+            avatarStyle: snap.settings.avatarStyle,
+            facingLeft: a.facingLeft,
             workState: a.workState,
             isLiveBound: a.isLiveBound,
             isSelected: isSel,
@@ -495,9 +504,9 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     const worldY = (e.clientY - rect.top - rect.height / 2 - cam.y) / cam.zoom;
 
     let closest: ActorRuntime | null = null;
-    let bestDist = 32;
+    let bestDist = 38;
     for (const actor of actorsRef.current.values()) {
-      const d = Math.hypot(worldX - actor.screenX, worldY - (actor.screenY - 12));
+      const d = Math.hypot(worldX - actor.screenX, worldY - (actor.screenY - 22));
       if (d < bestDist) {
         bestDist = d;
         closest = actor;

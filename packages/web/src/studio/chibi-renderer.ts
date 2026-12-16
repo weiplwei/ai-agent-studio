@@ -1,10 +1,13 @@
-import type { AgentWorkState, AvatarAppearance } from '@studio/shared';
+import type { AgentWorkState, AvatarAppearance, AvatarStyle } from '@studio/shared';
+import { getCrossPetImage, resolveCrossPetPose } from './crosspet-sprites.js';
 
 export interface ChibiDrawParams {
   x: number;
   y: number;
   name: string;
   appearance: AvatarAppearance;
+  avatarStyle?: AvatarStyle;
+  facingLeft?: boolean;
   workState: AgentWorkState;
   isLiveBound: boolean;
   isSelected: boolean;
@@ -15,7 +18,29 @@ export interface ChibiDrawParams {
 }
 
 export function renderChibiCharacter(ctx: CanvasRenderingContext2D, p: ChibiDrawParams): void {
-  const { x, y, appearance, workState, isLiveBound, isSelected, isWalking, nowMs, reducedMotion } = p;
+  const {
+    x,
+    y,
+    appearance,
+    avatarStyle = 'crosspet',
+    facingLeft = false,
+    workState,
+    isLiveBound,
+    isSelected,
+    isWalking,
+    nowMs,
+    reducedMotion,
+  } = p;
+
+  if (avatarStyle === 'crosspet') {
+    const charId = appearance.crosspetId ?? 'doubao';
+    const pose = resolveCrossPetPose(workState, isWalking, isLiveBound, nowMs, reducedMotion, charId);
+    const sprite = getCrossPetImage(charId, pose);
+    if (sprite) {
+      renderCrossPetSprite(ctx, p, sprite, facingLeft);
+      return;
+    }
+  }
 
   const bounce = reducedMotion
     ? 0
@@ -118,7 +143,6 @@ export function renderChibiCharacter(ctx: CanvasRenderingContext2D, p: ChibiDraw
   const isBlinking = !reducedMotion && Math.floor(nowMs / 150) % 27 === 0;
   ctx.fillStyle = '#2B211B';
   if (workState === 'error') {
-    // > < dizzy eyes
     ctx.strokeStyle = '#9E2A2B';
     ctx.lineWidth = 1.6;
     ctx.beginPath();
@@ -143,7 +167,6 @@ export function renderChibiCharacter(ctx: CanvasRenderingContext2D, p: ChibiDraw
     ctx.arc(x - 4.5, headY + 1, 2.1, 0, Math.PI * 2);
     ctx.arc(x + 4.5, headY + 1, 2.1, 0, Math.PI * 2);
     ctx.fill();
-    // Eye sparkle
     ctx.fillStyle = '#fff';
     ctx.beginPath();
     ctx.arc(x - 5.1, headY + 0.3, 0.8, 0, Math.PI * 2);
@@ -162,7 +185,6 @@ export function renderChibiCharacter(ctx: CanvasRenderingContext2D, p: ChibiDraw
   ctx.fillStyle = appearance.hairColor;
   ctx.strokeStyle = '#2D1E16';
   ctx.lineWidth = 1.3;
-  // Top hair cap
   ctx.beginPath();
   ctx.arc(x, headY - 3, 13.8, Math.PI * 0.92, Math.PI * 2.08);
   ctx.fill();
@@ -225,14 +247,78 @@ export function renderChibiCharacter(ctx: CanvasRenderingContext2D, p: ChibiDraw
     ctx.stroke();
   }
 
-  // Overhead state bubble (always truthful to real state!)
   renderOverheadBadge(ctx, x, headY - 24, workState, isLiveBound, nowMs, reducedMotion);
+  renderNamePill(ctx, x, y, p.name, isLiveBound, isSelected);
+  ctx.restore();
+}
 
-  // Crisp name pill underneath
+function renderCrossPetSprite(
+  ctx: CanvasRenderingContext2D,
+  p: ChibiDrawParams,
+  sprite: HTMLImageElement,
+  facingLeft: boolean,
+): void {
+  const { x, y, workState, isLiveBound, isSelected, isWalking, nowMs, reducedMotion } = p;
+  const bounce = reducedMotion
+    ? 0
+    : isWalking
+      ? Math.abs(Math.sin(nowMs * 0.015)) * -4
+      : Math.sin(nowMs * 0.004) * 1.2;
+
+  const targetH = 68;
+  const ratio = sprite.naturalWidth / Math.max(1, sprite.naturalHeight);
+  const targetW = targetH * ratio;
+
+  ctx.save();
+
+  // Floor rings
+  if (isSelected) {
+    ctx.strokeStyle = '#E07A5F';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.ellipse(x, y + 8, 22, 10, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  if (isLiveBound) {
+    ctx.strokeStyle = p.isDemo ? '#E9A83B' : '#4EA885';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.ellipse(x, y + 8, 18, 8.5, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Soft shadow
+  ctx.fillStyle = 'rgba(61, 44, 33, 0.22)';
+  ctx.beginPath();
+  ctx.ellipse(x, y + 8, 15, 6.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Draw CrossPet WebP anchored at feet (y + 10)
+  ctx.save();
+  ctx.translate(x, y + 10 + bounce);
+  if (facingLeft) {
+    ctx.scale(-1, 1);
+  }
+  ctx.drawImage(sprite, -targetW / 2, -targetH, targetW, targetH);
+  ctx.restore();
+
+  renderOverheadBadge(ctx, x, y - targetH - 6 + bounce, workState, isLiveBound, nowMs, reducedMotion);
+  renderNamePill(ctx, x, y + 2, p.name, isLiveBound, isSelected);
+  ctx.restore();
+}
+
+function renderNamePill(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  name: string,
+  isLiveBound: boolean,
+  isSelected: boolean,
+): void {
   ctx.font = '700 10px "PingFang SC", "Microsoft YaHei UI", sans-serif';
-  const label = isLiveBound ? `● ${p.name}` : p.name;
+  const label = isLiveBound ? `● ${name}` : name;
   const tw = ctx.measureText(label).width;
-  ctx.fillStyle = isSelected ? '#E07A5F' : isLiveBound ? 'rgba(47, 102, 83, 0.92)' : 'rgba(255, 250, 240, 0.86)';
+  ctx.fillStyle = isSelected ? '#E07A5F' : isLiveBound ? 'rgba(47, 102, 83, 0.92)' : 'rgba(255, 250, 240, 0.88)';
   ctx.beginPath();
   ctx.roundRect(x - tw / 2 - 6, y + 12, tw + 12, 16, 7);
   ctx.fill();
@@ -240,8 +326,6 @@ export function renderChibiCharacter(ctx: CanvasRenderingContext2D, p: ChibiDraw
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(label, x, y + 20);
-
-  ctx.restore();
 }
 
 function renderOverheadBadge(

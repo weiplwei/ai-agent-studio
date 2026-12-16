@@ -9,6 +9,7 @@
   "staleActiveWindowMs": 20000,
   "historyLimit": 400,
   "uiDefaults": {
+    "avatarStyle": "crosspet",
     "officeTheme": "warm_oak",
     "dayNightMode": "auto",
     "weather": "clear",

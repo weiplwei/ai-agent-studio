@@ -69,11 +69,20 @@ export class JsonStore {
     };
     const timeline = this.readHistory(400);
 
-    // Ensure roster always resets runtime agent bindings on fresh boot
-    const cleanRoster = roster.map((emp) => ({
-      ...emp,
-      boundAgentId: null,
-    }));
+    const defaultById = new Map(createDefaultRoster().map((d) => [d.id, d]));
+
+    // Ensure roster resets runtime agent bindings and backfills missing CrossPet IDs on upgrade
+    const cleanRoster = roster.map((emp) => {
+      const def = defaultById.get(emp.id);
+      return {
+        ...emp,
+        appearance: {
+          ...emp.appearance,
+          crosspetId: emp.appearance?.crosspetId ?? def?.appearance.crosspetId ?? 'doubao',
+        },
+        boundAgentId: null,
+      };
+    });
 
     return {
       projects: projectsState.projects.filter((p) => !p.isDemo),

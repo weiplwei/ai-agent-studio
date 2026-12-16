@@ -16,10 +16,10 @@ if (-not (Test-Path $mcpEntry) -or -not (Test-Path $serverEntry)) {
 }
 
 New-Item -ItemType Directory -Force -Path $destRoot | Out-Null
-if (Test-Path $destPlugin) {
-  Remove-Item $destPlugin -Recurse -Force
+New-Item -ItemType Directory -Force -Path $destPlugin | Out-Null
+Get-ChildItem -Path $srcPlugin | ForEach-Object {
+  Copy-Item -Path $_.FullName -Destination (Join-Path $destPlugin $_.Name) -Recurse -Force
 }
-Copy-Item -Path $srcPlugin -Destination $destPlugin -Recurse -Force
 
 # Write dynamic paths for installed plugin (works regardless of where the repo is located)
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
