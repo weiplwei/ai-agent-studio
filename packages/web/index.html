@@ -5,8 +5,32 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>AI Agent Studio · 反重力 Q版虚拟工作室</title>
   </head>
-  <body>
-    <div id="root"></div>
+  <body style="margin:0;background:#fdf7ec;color:#3d2c21;font-family:'PingFang SC','Microsoft YaHei UI',system-ui,sans-serif;">
+    <div id="root">
+      <div id="studio-boot-placeholder" style="display:flex;flex-direction:column;align-items:center;justify-content:center;width:100vw;height:100vh;gap:10px;text-align:center;padding:24px;box-sizing:border-box;">
+        <div style="font-size:38px;">🏡</div>
+        <div style="font-weight:800;font-size:17px;">正在启动 AI Agent Studio · 反重力版…</div>
+        <div id="studio-boot-status" style="font-size:12px;color:#7a6250;">正在初始化 Q版虚拟工作室界面</div>
+      </div>
+    </div>
+    <script>
+      (function () {
+        function showBootError(msg) {
+          var box = document.getElementById('studio-boot-status');
+          if (box) {
+            box.style.color = '#9e2a2b';
+            box.textContent = '界面启动异常：' + String(msg || '未知错误');
+          }
+        }
+        window.addEventListener('error', function (ev) {
+          showBootError(ev && (ev.message || (ev.error && ev.error.message)));
+        });
+        window.addEventListener('unhandledrejection', function (ev) {
+          var reason = ev && ev.reason;
+          showBootError(reason && reason.message ? reason.message : String(reason || 'Promise rejected'));
+        });
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

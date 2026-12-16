@@ -16,9 +16,11 @@ export async function bootStudioServer(
     processEnv?: NodeJS.ProcessEnv;
     hostBound?: boolean;
     extraPorts?: number[];
+    preferSingleFileHtml?: boolean;
+    sidecarToken?: string;
   } = {},
 ) {
-  const { processEnv, hostBound, extraPorts = [], ...configOverrides } = overrides;
+  const { processEnv, hostBound, extraPorts = [], preferSingleFileHtml, sidecarToken, ...configOverrides } = overrides;
   const config = loadConfig(configOverrides);
   const store = new JsonStore(config.dataDir);
   const bus = new StudioEventBus();
@@ -112,6 +114,8 @@ export async function bootStudioServer(
     port: config.port,
     webDistDir: config.webDistDir,
     hostBound,
+    preferSingleFileHtml,
+    sidecarToken,
     engine,
     bus,
     conversationApi,
@@ -127,6 +131,8 @@ export async function bootStudioServer(
         port: ep,
         webDistDir: config.webDistDir,
         hostBound,
+        preferSingleFileHtml,
+        sidecarToken,
         engine,
         bus,
         conversationApi,

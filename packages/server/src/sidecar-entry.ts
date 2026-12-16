@@ -20,6 +20,8 @@ async function main(): Promise<void> {
     port,
     extraPorts: port !== 4318 ? [4318] : [],
     hostBound: true,
+    preferSingleFileHtml: true,
+    sidecarToken: process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN || '',
     webDistDir,
   });
 

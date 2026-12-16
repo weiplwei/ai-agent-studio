@@ -8,6 +8,50 @@ export interface McpBridgeState {
   launchConversation: (prompt: string) => Promise<{ ok: boolean; error?: string }>;
 }
 
+interface StudioBootGlobals {
+  isSidecar?: boolean;
+  port?: number;
+  origin?: string;
+  token?: string;
+}
+
+function getBootGlobals(): StudioBootGlobals {
+  if (typeof window === 'undefined') return {};
+  return ((window as unknown as { __STUDIO_BOOT__?: StudioBootGlobals }).__STUDIO_BOOT__ ?? {});
+}
+
+function getHostSidecar(): { fetch?: (url: string, init?: RequestInit) => Promise<Response> } | null {
+  if (typeof window === 'undefined') return null;
+  return ((window as unknown as { sidecar?: { fetch?: (url: string, init?: RequestInit) => Promise<Response> } }).sidecar ?? null);
+}
+
+export function resolveApiBase(): string {
+  if (typeof window === 'undefined') return '';
+  const proto = window.location.protocol;
+  if (proto === 'http:' || proto === 'https:' || proto === 'plugin:') {
+    return '';
+  }
+  return getBootGlobals().origin || 'http://127.0.0.1:4318';
+}
+
+async function sidecarAwareFetch(path: string, init?: RequestInit): Promise<Response> {
+  const apiBase = resolveApiBase();
+  const url = `${apiBase}${path}`;
+  const bootToken = getBootGlobals().token;
+  const hostSidecar = getHostSidecar();
+
+  const headers = new Headers(init?.headers || {});
+  if (bootToken && !headers.has('X-Sidecar-Token')) {
+    headers.set('X-Sidecar-Token', bootToken);
+  }
+  const mergedInit: RequestInit = { ...init, headers };
+
+  if (apiBase === '' && hostSidecar && typeof hostSidecar.fetch === 'function') {
+    return hostSidecar.fetch(path, mergedInit);
+  }
+  return window.fetch(url, mergedInit);
+}
+
 export function useStudioConnection() {
   const [snapshot, setSnapshot] = useState<StudioSnapshot | null>(null);
   const [connected, setConnected] = useState(false);
@@ -19,11 +63,12 @@ export function useStudioConnection() {
   });
 
   const wsRef = useRef<WebSocket | null>(null);
+  const esRef = useRef<EventSource | null>(null);
   const mcpAppRef = useRef<App | null>(null);
 
   const fetchSnapshot = useCallback(async () => {
     try {
-      const resp = await fetch('/api/state');
+      const resp = await sidecarAwareFetch('/api/state');
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const data = (await resp.json()) as StudioSnapshot;
       setSnapshot(data);
@@ -35,10 +80,11 @@ export function useStudioConnection() {
     }
   }, []);
 
-  // Optional MCP App handshake when hosted inside Antigravity Aux Pane / Global Sidebar
+  // Optional MCP App handshake ONLY when inside an MCP App iframe (skipped for native Sidecar)
   useEffect(() => {
     const isIframe = typeof window !== 'undefined' && window.parent !== window;
-    if (!isIframe) return;
+    const isNativeSidecar = Boolean(getBootGlobals().isSidecar || getHostSidecar());
+    if (!isIframe || isNativeSidecar) return;
 
     let cancelled = false;
     const app = new App({ name: 'AI Agent Studio', version: '1.0.0' }, {});
@@ -77,7 +123,6 @@ export function useStudioConnection() {
             }
           },
         });
-        // Fetch fresh state via app-only tool if HTTP /api/state isn't reachable (e.g. strict CSP)
         app
           .callServerTool({ name: 'studio_get_state', arguments: {} })
           .then((res) => {
@@ -90,7 +135,7 @@ export function useStudioConnection() {
           .catch(() => {});
       })
       .catch(() => {
-        // Running in normal browser iframe or standalone mode
+        // Standalone or non-MCP iframe
       });
 
     return () => {
@@ -98,7 +143,7 @@ export function useStudioConnection() {
     };
   }, []);
 
-  // WebSocket real-time updates + auto reconnect (browser mode)
+  // Real-time transport: WebSocket on http/https with automatic SSE + polling fallback (and SSE directly on plugin:// or blob:)
   useEffect(() => {
     let disposed = false;
     let reconnectTimer: number | undefined;
@@ -106,10 +151,76 @@ export function useStudioConnection() {
 
     void fetchSnapshot();
 
+    const startPolling = () => {
+      if (pollTimer || disposed) return;
+      pollTimer = window.setInterval(() => {
+        if (mcpAppRef.current) {
+          mcpAppRef.current
+            .callServerTool({ name: 'studio_get_state', arguments: {} })
+            .then((res) => {
+              const sc = res?.structuredContent as { snapshot?: StudioSnapshot } | undefined;
+              if (sc?.snapshot && !disposed) {
+                setSnapshot(sc.snapshot);
+                setConnected(true);
+              }
+            })
+            .catch(() => {
+              void fetchSnapshot();
+            });
+        } else {
+          void fetchSnapshot();
+        }
+      }, 2500);
+    };
+
+    const connectSse = () => {
+      if (disposed || typeof EventSource === 'undefined') {
+        startPolling();
+        return;
+      }
+      try {
+        const apiBase = resolveApiBase();
+        const es = new EventSource(`${apiBase}/api/events`);
+        esRef.current = es;
+        es.onopen = () => {
+          if (!disposed) {
+            setConnected(true);
+            setError(null);
+          }
+        };
+        es.onmessage = (ev) => {
+          try {
+            const msg = JSON.parse(ev.data) as { type?: string; snapshot?: StudioSnapshot };
+            if (msg.type === 'snapshot' && msg.snapshot && !disposed) {
+              setSnapshot(msg.snapshot);
+              setConnected(true);
+              setError(null);
+            }
+          } catch {
+            // ignore
+          }
+        };
+        es.onerror = () => {
+          if (!disposed) {
+            startPolling();
+          }
+        };
+      } catch {
+        startPolling();
+      }
+    };
+
     const connectWs = () => {
       if (disposed || typeof window === 'undefined') return;
-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const wsUrl = `${proto}//${window.location.host}/ws`;
+      const proto = window.location.protocol;
+      if (proto !== 'http:' && proto !== 'https:') {
+        // Sidecar plugin:// or SafeContentFrame blob: cannot upgrade to ws://host/ws; use SSE + polling
+        connectSse();
+        return;
+      }
+
+      const wsProto = proto === 'https:' ? 'wss:' : 'ws:';
+      const wsUrl = `${wsProto}//${window.location.host}/ws`;
       try {
         const ws = new WebSocket(wsUrl);
         wsRef.current = ws;
@@ -135,7 +246,10 @@ export function useStudioConnection() {
         ws.onclose = () => {
           if (!disposed) {
             setConnected(false);
-            reconnectTimer = window.setTimeout(connectWs, 2000);
+            if (!esRef.current) {
+              connectSse();
+            }
+            reconnectTimer = window.setTimeout(connectWs, 3500);
           }
         };
 
@@ -143,18 +257,7 @@ export function useStudioConnection() {
           ws.close();
         };
       } catch {
-        // Fallback polling for strict MCP CSP iframes without localhost ws
-        pollTimer = window.setInterval(() => {
-          if (mcpAppRef.current) {
-            mcpAppRef.current
-              .callServerTool({ name: 'studio_get_state', arguments: {} })
-              .then((res) => {
-                const sc = res?.structuredContent as { snapshot?: StudioSnapshot } | undefined;
-                if (sc?.snapshot && !disposed) setSnapshot(sc.snapshot);
-              })
-              .catch(() => {});
-          }
-        }, 2500);
+        connectSse();
       }
     };
 
@@ -165,11 +268,12 @@ export function useStudioConnection() {
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
       if (pollTimer) window.clearInterval(pollTimer);
       wsRef.current?.close();
+      esRef.current?.close();
     };
   }, [fetchSnapshot]);
 
-  const apiCall = useCallback(async (url: string, init?: RequestInit) => {
-    const resp = await fetch(url, {
+  const apiCall = useCallback(async (path: string, init?: RequestInit) => {
+    const resp = await sidecarAwareFetch(path, {
       headers: { 'Content-Type': 'application/json' },
       ...init,
     });

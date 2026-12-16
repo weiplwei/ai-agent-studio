@@ -118,10 +118,11 @@ export type CrossPetPose =
 export function resolveCrossPetBaseUrl(): string {
   if (typeof window === 'undefined') return '';
   const proto = window.location.protocol;
-  if (proto === 'http:' || proto === 'https:') {
+  if (proto === 'http:' || proto === 'https:' || proto === 'plugin:') {
     return '';
   }
-  return 'http://127.0.0.1:4318';
+  const bootOrigin = (window as unknown as { __STUDIO_BOOT__?: { origin?: string } }).__STUDIO_BOOT__?.origin;
+  return bootOrigin || 'http://127.0.0.1:4318';
 }
 
 export function getCrossPetSpriteUrl(characterId: CrossPetCharacterId, pose: CrossPetPose): string {

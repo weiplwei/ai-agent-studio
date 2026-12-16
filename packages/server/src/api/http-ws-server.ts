@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -68,11 +69,91 @@ async function readJsonBody(req: http.IncomingMessage, maxBytes = 256 * 1024): P
   });
 }
 
+const FALLBACK_PRELOAD_JS = `(function(){
+  if (window.sidecar) return;
+  var boot = window.__STUDIO_BOOT__ || {};
+  window.sidecar = {
+    conversationId: '',
+    fetch: function(url, options) {
+      var init = Object.assign({}, options || {});
+      var headers = new Headers(init.headers || {});
+      if (boot.token && !headers.has('X-Sidecar-Token')) headers.set('X-Sidecar-Token', boot.token);
+      init.headers = headers;
+      return window.fetch(url, init);
+    },
+    getWorkspaceUris: function() { return Promise.resolve([]); },
+    onWorkspaceChange: function() { return function() {}; }
+  };
+})();`;
+
+function loadSidecarPreloadJs(): string {
+  const candidates = [
+    process.env.ANTIGRAVITY_APP_DATA_DIR &&
+      path.join(process.env.ANTIGRAVITY_APP_DATA_DIR, 'lib', 'node_modules', 'sidecar_sdk', 'preload.js'),
+    path.join(os.homedir(), '.gemini', 'antigravity', 'lib', 'node_modules', 'sidecar_sdk', 'preload.js'),
+  ].filter((p): p is string => Boolean(p));
+
+  for (const p of candidates) {
+    try {
+      if (fs.existsSync(p)) {
+        return fs.readFileSync(p, 'utf8');
+      }
+    } catch {
+      // fallback below
+    }
+  }
+  return FALLBACK_PRELOAD_JS;
+}
+
+const ALLOWED_CORS_ORIGIN_RE = /^(?:plugin:\/\/[a-z0-9._-]+|vscode-webview:\/\/[a-z0-9._-]+|https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?)$/i;
+
+function applyCorsHeaders(req: http.IncomingMessage, res: http.ServerResponse): void {
+  const originHeader = req.headers.origin;
+  if (typeof originHeader !== 'string' || !originHeader.trim()) return;
+  const trimmed = originHeader.trim();
+  if (trimmed === 'null') {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+  } else if (ALLOWED_CORS_ORIGIN_RE.test(trimmed)) {
+    res.setHeader('Access-Control-Allow-Origin', trimmed);
+    res.setHeader('Vary', 'Origin');
+  } else {
+    return;
+  }
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Sidecar-Token');
+}
+
+function renderHtmlEntry(
+  htmlPath: string,
+  opts: { isSidecar: boolean; port: number; token: string },
+): string {
+  const rawHtml = fs.readFileSync(htmlPath, 'utf8').replace(/\s+crossorigin(?:=(?:"[^"]*"|'[^']*'))?/gi, '');
+  const bootPayload = JSON.stringify({
+    isSidecar: opts.isSidecar,
+    port: opts.port,
+    origin: `http://127.0.0.1:${opts.port}`,
+    token: opts.token,
+  }).replace(/</g, '\\u003c');
+  const tags = [
+    `<script>window.__STUDIO_BOOT__=${bootPayload};</script>`,
+    opts.isSidecar ? `<script src="/preload.js"></script>` : '',
+  ]
+    .filter(Boolean)
+    .join('\n  ');
+
+  if (rawHtml.includes('</head>')) {
+    return rawHtml.replace('</head>', `  ${tags}\n  </head>`);
+  }
+  return `${tags}\n${rawHtml}`;
+}
+
 export async function startStudioHttpWsServer(opts: {
   host: string;
   port: number;
   webDistDir: string;
   hostBound?: boolean;
+  preferSingleFileHtml?: boolean;
+  sidecarToken?: string;
   engine: StudioEngine;
   bus: StudioEventBus;
   conversationApi: ConversationApiAdapter;
@@ -80,14 +161,22 @@ export async function startStudioHttpWsServer(opts: {
 }): Promise<StudioServerHandle> {
   const { engine, bus, conversationApi, demoAdapter, webDistDir } = opts;
   const sseClients = new Set<http.ServerResponse>();
+  const preloadJs = loadSidecarPreloadJs();
 
   const server = http.createServer(async (req, res) => {
     try {
+      applyCorsHeaders(req, res);
       const url = new URL(req.url ?? '/', `http://${req.headers.host ?? '127.0.0.1'}`);
       const pathname = url.pathname;
       const method = (req.method ?? 'GET').toUpperCase();
 
-      if (pathname === '/api/health' && method === 'GET') {
+      if (method === 'OPTIONS') {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+
+      if ((pathname === '/api/health' || pathname === '/healthz') && method === 'GET') {
         sendJson(res, 200, {
           ok: true,
           mode: engine.getMode(),
@@ -95,6 +184,15 @@ export async function startStudioHttpWsServer(opts: {
           uptimeSec: Math.round(process.uptime()),
           capabilities: engine.getCapabilities(),
         });
+        return;
+      }
+
+      if (pathname === '/preload.js' && method === 'GET') {
+        res.writeHead(200, {
+          'Content-Type': 'application/javascript; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        res.end(preloadJs);
         return;
       }
 
@@ -342,24 +440,40 @@ export async function startStudioHttpWsServer(opts: {
 
       // Static frontend files
       if (method === 'GET' && !pathname.startsWith('/api/')) {
-        const safePath = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
-        const resolved = path.resolve(webDistDir, safePath);
-        if (resolved.startsWith(path.resolve(webDistDir)) && fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
-          const ext = path.extname(resolved).toLowerCase();
-          const headers: Record<string, string> = {
-            'Content-Type': MIME_TYPES[ext] ?? 'application/octet-stream',
-          };
-          if (safePath.startsWith('sprites/')) {
-            headers['Cache-Control'] = 'public, max-age=86400';
+        const isHtmlEntry = pathname === '/' || pathname === '/index.html';
+        if (!isHtmlEntry) {
+          const safePath = pathname.replace(/^\/+/, '');
+          const resolved = path.resolve(webDistDir, safePath);
+          if (resolved.startsWith(path.resolve(webDistDir)) && fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
+            const ext = path.extname(resolved).toLowerCase();
+            const headers: Record<string, string> = {
+              'Content-Type': MIME_TYPES[ext] ?? 'application/octet-stream',
+            };
+            if (safePath.startsWith('sprites/')) {
+              headers['Cache-Control'] = 'public, max-age=86400';
+            }
+            res.writeHead(200, headers);
+            fs.createReadStream(resolved).pipe(res);
+            return;
           }
-          res.writeHead(200, headers);
-          fs.createReadStream(resolved).pipe(res);
-          return;
         }
-        const indexHtml = path.join(webDistDir, 'index.html');
+        const singleHtml = path.join(webDistDir, 'dist-single', 'index.html');
+        const indexHtml =
+          opts.preferSingleFileHtml && fs.existsSync(singleHtml)
+            ? singleHtml
+            : path.join(webDistDir, 'index.html');
         if (fs.existsSync(indexHtml)) {
-          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-          fs.createReadStream(indexHtml).pipe(res);
+          const actualPort = (server.address() as AddressInfo | null)?.port ?? opts.port;
+          const html = renderHtmlEntry(indexHtml, {
+            isSidecar: Boolean(opts.preferSingleFileHtml),
+            port: actualPort,
+            token: opts.sidecarToken ?? '',
+          });
+          res.writeHead(200, {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'no-store',
+          });
+          res.end(html);
           return;
         }
         sendJson(res, 404, {

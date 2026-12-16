@@ -79,8 +79,11 @@ copyDirDereferenced(path.join(rootDir, 'config'), path.join(distPluginDir, 'conf
 copyDirDereferenced(webDistDir, path.join(distPluginDir, 'web'));
 fs.mkdirSync(path.join(distPluginDir, 'web', 'dist-single'), { recursive: true });
 fs.copyFileSync(webSingleHtml, path.join(distPluginDir, 'web', 'dist-single', 'index.html'));
-// Static view entrypoint inside sidecars/studio/ for AGY Market ERR_UNBUILT_SOURCE_ARCHIVE validation
-fs.copyFileSync(path.join(webDistDir, 'index.html'), path.join(distPluginDir, 'sidecars', 'studio', 'index.html'));
+// Static self-contained view entrypoint inside sidecars/studio/ for SafeContentFrame & AGY Market validation
+const sidecarSingleHtml = fs
+  .readFileSync(webSingleHtml, 'utf8')
+  .replace(/\s+crossorigin(?:=(?:"[^"]*"|'[^']*'))?/gi, '');
+fs.writeFileSync(path.join(distPluginDir, 'sidecars', 'studio', 'index.html'), sidecarSingleHtml, 'utf8');
 
 console.log('[package:plugin] Creating antigravity-studio.tar.gz...');
 fs.rmSync(tarballPath, { force: true });

@@ -126,4 +126,53 @@ describe('HTTP + WebSocket Server Integration', () => {
     const body = (await healthRes.json()) as { ok: boolean };
     expect(body.ok).toBe(true);
   });
+
+  it('serves /preload.js, /healthz, CORS headers, and injected single-file HTML for sidecar mode', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-sidecar-'));
+    const dataDir = path.join(tmpRoot, 'data');
+    const brainDir = path.join(tmpRoot, 'brain');
+    const webDir = path.join(tmpRoot, 'web');
+    fs.mkdirSync(brainDir, { recursive: true });
+    fs.mkdirSync(path.join(webDir, 'dist-single'), { recursive: true });
+    fs.writeFileSync(
+      path.join(webDir, 'dist-single', 'index.html'),
+      '<!doctype html><html><head><script type="module" crossorigin>console.log(1)</script></head><body><div id="root"></div></body></html>',
+      'utf8',
+    );
+
+    const booted = await bootStudioServer({
+      host: '127.0.0.1',
+      port: 0,
+      dataDir,
+      antigravityBrainDir: brainDir,
+      webDistDir: webDir,
+      preferSingleFileHtml: true,
+      sidecarToken: 'tok-abc',
+      processEnv: {},
+    });
+
+    cleanups.push(async () => {
+      await booted.shutdown();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    });
+
+    const baseUrl = `http://127.0.0.1:${booted.serverHandle.port}`;
+    const healthz = await fetch(`${baseUrl}/healthz`, {
+      headers: { Origin: 'plugin://antigravity-studio' },
+    });
+    expect(healthz.status).toBe(200);
+    expect(healthz.headers.get('access-control-allow-origin')).toBe('plugin://antigravity-studio');
+
+    const preload = await fetch(`${baseUrl}/preload.js`);
+    expect(preload.status).toBe(200);
+    expect(preload.headers.get('content-type')).toContain('javascript');
+
+    const htmlRes = await fetch(`${baseUrl}/`);
+    expect(htmlRes.status).toBe(200);
+    const html = await htmlRes.text();
+    expect(html).toContain('window.__STUDIO_BOOT__=');
+    expect(html).toContain('src="/preload.js"');
+    expect(html).not.toContain('crossorigin');
+    expect(html).not.toContain('/assets/');
+  });
 });
