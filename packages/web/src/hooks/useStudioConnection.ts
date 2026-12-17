@@ -28,10 +28,18 @@ function getHostSidecar(): { fetch?: (url: string, init?: RequestInit) => Promis
 export function resolveApiBase(): string {
   if (typeof window === 'undefined') return '';
   const proto = window.location.protocol;
-  if (proto === 'http:' || proto === 'https:' || proto === 'plugin:') {
+  const host = window.location.hostname;
+  const boot = getBootGlobals();
+  if (boot.isSidecar) {
+    if (proto === 'http:' || proto === 'https:' || proto === 'plugin:') {
+      return '';
+    }
+    return boot.origin || 'http://127.0.0.1:4318';
+  }
+  if ((proto === 'http:' || proto === 'https:') && (host === '127.0.0.1' || host === 'localhost')) {
     return '';
   }
-  return getBootGlobals().origin || 'http://127.0.0.1:4318';
+  return boot.origin || 'http://127.0.0.1:4318';
 }
 
 async function sidecarAwareFetch(path: string, init?: RequestInit): Promise<Response> {
@@ -273,15 +281,46 @@ export function useStudioConnection() {
   }, [fetchSnapshot]);
 
   const apiCall = useCallback(async (path: string, init?: RequestInit) => {
-    const resp = await sidecarAwareFetch(path, {
-      headers: { 'Content-Type': 'application/json' },
-      ...init,
-    });
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
-      throw new Error((data as { error?: string }).error || `HTTP ${resp.status}`);
+    try {
+      const resp = await sidecarAwareFetch(path, {
+        headers: { 'Content-Type': 'application/json' },
+        ...init,
+      });
+      const data = (await resp.json().catch(() => ({}))) as { error?: string; snapshot?: StudioSnapshot };
+      if (!resp.ok) {
+        throw new Error(data.error || `HTTP ${resp.status}`);
+      }
+      if (data.snapshot) {
+        setSnapshot(data.snapshot);
+      }
+      return data;
+    } catch (fetchErr) {
+      if (mcpAppRef.current) {
+        let parsedBody: unknown = undefined;
+        if (typeof init?.body === 'string' && init.body.trim()) {
+          try {
+            parsedBody = JSON.parse(init.body);
+          } catch {
+            parsedBody = undefined;
+          }
+        }
+        const toolRes = await mcpAppRef.current.callServerTool({
+          name: 'studio_mutate',
+          arguments: {
+            path,
+            method: init?.method || 'POST',
+            body: parsedBody as Record<string, unknown> | undefined,
+          },
+        });
+        const sc = toolRes?.structuredContent as { ok?: boolean; error?: string; snapshot?: StudioSnapshot } | undefined;
+        if (sc?.ok) {
+          if (sc.snapshot) setSnapshot(sc.snapshot);
+          return sc;
+        }
+        throw new Error(sc?.error || 'MCP 代理修改失败');
+      }
+      throw fetchErr;
     }
-    return data;
   }, []);
 
   return {

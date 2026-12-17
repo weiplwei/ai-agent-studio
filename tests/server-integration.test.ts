@@ -174,5 +174,39 @@ describe('HTTP + WebSocket Server Integration', () => {
     expect(html).toContain('src="/preload.js"');
     expect(html).not.toContain('crossorigin');
     expect(html).not.toContain('/assets/');
+
+    // Verify PNA preflight for https sandbox origin
+    const preflight = await fetch(`${baseUrl}/api/roster/emp-gm`, {
+      method: 'OPTIONS',
+      headers: {
+        Origin: 'https://antigravity-sandbox.googleusercontent.com',
+        'Access-Control-Request-Method': 'POST',
+        'Access-Control-Request-Private-Network': 'true',
+      },
+    });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get('access-control-allow-private-network')).toBe('true');
+
+    // Verify POST outfit mutation updates both Live and Demo rosters immediately
+    const patchRes = await fetch(`${baseUrl}/api/roster/emp-gm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ appearance: { crosspetId: 'gemini-magician' } }),
+    });
+    expect(patchRes.status).toBe(200);
+    const patchJson = (await patchRes.json()) as { ok: boolean; snapshot: { roster: Array<{ id: string; appearance: { crosspetId?: string } }> } };
+    expect(patchJson.ok).toBe(true);
+    expect(patchJson.snapshot.roster.find((r) => r.id === 'emp-gm')?.appearance.crosspetId).toBe('gemini-magician');
+
+    await fetch(`${baseUrl}/api/mode`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'demo' }),
+    });
+    const demoState = (await (await fetch(`${baseUrl}/api/state?mode=demo`)).json()) as {
+      roster: Array<{ id: string; appearance: { crosspetId?: string } }>;
+    };
+    expect(demoState.roster.find((r) => r.id === 'emp-gm')?.appearance.crosspetId).toBe('gemini-magician');
+    booted.demoAdapter.stop();
   });
 });

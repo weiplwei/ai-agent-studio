@@ -127,7 +127,11 @@ export class StudioEngine {
           isDemo: true,
         },
       ],
-      roster: createDefaultRoster(),
+      roster: this.live.roster.map((r) => ({
+        ...r,
+        appearance: { ...r.appearance },
+        boundAgentId: null,
+      })),
       agents: new Map(),
       tasks: [],
       approvals: [],
@@ -301,12 +305,10 @@ export class StudioEngine {
     return proj;
   }
 
-  customizeRosterEmployee(
-    id: string,
+  private patchRosterEmployee(
+    emp: RosterEmployee,
     patch: Partial<Pick<RosterEmployee, 'name' | 'department' | 'roleTitle' | 'personalityTag' | 'responsibilities' | 'appearance'>>,
-  ): RosterEmployee | null {
-    const emp = this.live.roster.find((r) => r.id === id);
-    if (!emp) return null;
+  ): void {
     if (patch.name !== undefined) emp.name = redactText(patch.name, 40) || emp.name;
     if (patch.department !== undefined) emp.department = patch.department;
     if (patch.roleTitle !== undefined) emp.roleTitle = redactText(patch.roleTitle, 40) || emp.roleTitle;
@@ -315,11 +317,31 @@ export class StudioEngine {
     if (patch.appearance !== undefined) {
       emp.appearance = { ...emp.appearance, ...patch.appearance };
     }
+  }
+
+  customizeRosterEmployee(
+    id: string,
+    patch: Partial<Pick<RosterEmployee, 'name' | 'department' | 'roleTitle' | 'personalityTag' | 'responsibilities' | 'appearance'>>,
+  ): RosterEmployee | null {
+    const emp = this.live.roster.find((r) => r.id === id);
+    if (!emp) return null;
+    this.patchRosterEmployee(emp, patch);
     // Sync bound agent display name if active
     if (emp.boundAgentId) {
       const agent = this.live.agents.get(emp.boundAgentId);
       if (agent) {
         agent.displayName = emp.name;
+      }
+    }
+    // Mirror customization into in-memory demo roster so outfit switches apply immediately in Demo Mode too
+    const demoEmp = this.demo.roster.find((r) => r.id === id);
+    if (demoEmp) {
+      this.patchRosterEmployee(demoEmp, patch);
+      if (demoEmp.boundAgentId) {
+        const demoAgent = this.demo.agents.get(demoEmp.boundAgentId);
+        if (demoAgent) {
+          demoAgent.displayName = demoEmp.name;
+        }
       }
     }
     this.store.saveRoster(this.live.roster);

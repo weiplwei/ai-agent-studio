@@ -20,12 +20,33 @@ export interface PersistedStudioData {
   timeline: TimelineEntry[];
 }
 
+const HISTORY_COMPACT_MAX_BYTES = 2 * 1024 * 1024;
+const HISTORY_KEEP_LINES = 800;
+
 export class JsonStore {
   private readonly dataDir: string;
+  private appendCount = 0;
 
   constructor(dataDir: string) {
     this.dataDir = dataDir;
     fs.mkdirSync(this.dataDir, { recursive: true });
+  }
+
+  private compactHistoryIfNeeded(): void {
+    const target = this.filePath('history.jsonl');
+    try {
+      if (!fs.existsSync(target)) return;
+      const stat = fs.statSync(target);
+      if (stat.size <= HISTORY_COMPACT_MAX_BYTES) return;
+      const raw = fs.readFileSync(target, 'utf8').trim();
+      if (!raw) return;
+      const lines = raw.split('\n').slice(-HISTORY_KEEP_LINES);
+      const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
+      fs.writeFileSync(tmp, `${lines.join('\n')}\n`, 'utf8');
+      fs.renameSync(tmp, target);
+    } catch {
+      // non-fatal compaction guard
+    }
   }
 
   private filePath(name: string): string {
@@ -68,6 +89,7 @@ export class JsonStore {
       ...this.readJson<Partial<ModelRoutingPolicy>>('model-routing.json', {}),
     };
     const timeline = this.readHistory(400);
+    this.compactHistoryIfNeeded();
 
     const defaultById = new Map(createDefaultRoster().map((d) => [d.id, d]));
     const legacyNames = new Set([
@@ -149,6 +171,10 @@ export class JsonStore {
       summary: redactText(entry.summary, 400),
     });
     fs.appendFileSync(target, `${JSON.stringify(safeEntry)}\n`, 'utf8');
+    this.appendCount += 1;
+    if (this.appendCount % 200 === 0) {
+      this.compactHistoryIfNeeded();
+    }
   }
 
   readHistory(limit = 400): TimelineEntry[] {

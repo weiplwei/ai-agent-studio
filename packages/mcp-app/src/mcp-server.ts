@@ -223,12 +223,73 @@ async function main(): Promise<void> {
             ui: { visibility: ['app'] },
           },
         },
+        {
+          name: 'studio_mutate',
+          title: 'Mutate Studio State',
+          description: 'App-only proxy tool for roster outfit/settings/mode updates when sandbox fetch is restricted',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              path: { type: 'string' },
+              method: { type: 'string' },
+              body: { type: 'object' },
+            },
+            required: ['path'],
+          },
+          _meta: {
+            ui: { visibility: ['app'] },
+          },
+        },
       ],
     };
   });
 
   server.setRequestHandler(CallToolRequestSchema, async (req) => {
     const name = req.params.name;
+    if (name === 'studio_mutate') {
+      await ensureEmbeddedServerStarted();
+      const args = (req.params.arguments ?? {}) as { path?: string; method?: string; body?: unknown };
+      const reqPath = String(args.path ?? '').trim();
+      const allowedPath =
+        /^\/api\/roster\/[A-Za-z0-9_-]+$/.test(reqPath) ||
+        reqPath === '/api/settings' ||
+        reqPath === '/api/mode' ||
+        reqPath === '/api/demo/trigger' ||
+        reqPath === '/api/projects/switch' ||
+        reqPath === '/api/model-routing';
+      if (!allowedPath) {
+        return {
+          content: [{ type: 'text', text: `Forbidden mutation path: ${reqPath}` }],
+          structuredContent: { ok: false, error: `Forbidden path: ${reqPath}` },
+        };
+      }
+      const method = String(args.method || 'POST').toUpperCase();
+      try {
+        const resp = await fetch(`${STUDIO_HTTP_URL}${reqPath}`, {
+          method,
+          headers: { 'Content-Type': 'application/json' },
+          body: args.body !== undefined ? JSON.stringify(args.body) : undefined,
+        });
+        const data = (await resp.json().catch(() => ({}))) as Record<string, unknown>;
+        if (!resp.ok) {
+          return {
+            content: [{ type: 'text', text: String(data.error || `HTTP ${resp.status}`) }],
+            structuredContent: { ok: false, error: String(data.error || `HTTP ${resp.status}`) },
+          };
+        }
+        const snapRes = data.snapshot ? { snapshot: data.snapshot } : await fetchStudioState();
+        return {
+          content: [{ type: 'text', text: 'OK' }],
+          structuredContent: { ok: true, ...data, ...(snapRes.snapshot ? { snapshot: snapRes.snapshot } : {}) },
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Mutation failed';
+        return {
+          content: [{ type: 'text', text: msg }],
+          structuredContent: { ok: false, error: msg },
+        };
+      }
+    }
     if (name === 'open_studio' || name === 'studio_get_state') {
       await ensureEmbeddedServerStarted();
       const state = await fetchStudioState();

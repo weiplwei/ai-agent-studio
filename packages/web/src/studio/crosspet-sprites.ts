@@ -118,11 +118,18 @@ export type CrossPetPose =
 export function resolveCrossPetBaseUrl(): string {
   if (typeof window === 'undefined') return '';
   const proto = window.location.protocol;
-  if (proto === 'http:' || proto === 'https:' || proto === 'plugin:') {
+  const host = window.location.hostname;
+  const boot = (window as unknown as { __STUDIO_BOOT__?: { isSidecar?: boolean; origin?: string } }).__STUDIO_BOOT__;
+  if (boot?.isSidecar) {
+    if (proto === 'http:' || proto === 'https:' || proto === 'plugin:') {
+      return '';
+    }
+    return boot.origin || 'http://127.0.0.1:4318';
+  }
+  if ((proto === 'http:' || proto === 'https:') && (host === '127.0.0.1' || host === 'localhost')) {
     return '';
   }
-  const bootOrigin = (window as unknown as { __STUDIO_BOOT__?: { origin?: string } }).__STUDIO_BOOT__?.origin;
-  return bootOrigin || 'http://127.0.0.1:4318';
+  return boot?.origin || 'http://127.0.0.1:4318';
 }
 
 export function getCrossPetSpriteUrl(characterId: CrossPetCharacterId, pose: CrossPetPose): string {
@@ -182,6 +189,7 @@ export function resolveCrossPetPose(
 
 const imageCache = new Map<string, HTMLImageElement>();
 const fallbackStatus = new Map<string, 'loading' | 'ok' | 'missing'>();
+const retriedLoopback = new Set<string>();
 
 export function getCrossPetImage(characterId: CrossPetCharacterId, pose: CrossPetPose): HTMLImageElement | null {
   if (typeof Image === 'undefined') return null;
@@ -198,15 +206,21 @@ export function getCrossPetImage(characterId: CrossPetCharacterId, pose: CrossPe
   let img = imageCache.get(key);
   if (!img) {
     img = new Image();
-    img.crossOrigin = 'anonymous';
     fallbackStatus.set(key, 'loading');
+    const primaryUrl = getCrossPetSpriteUrl(characterId, pose);
     img.onload = () => {
       fallbackStatus.set(key, 'ok');
     };
     img.onerror = () => {
+      if (!retriedLoopback.has(key) && !primaryUrl.startsWith('http://127.0.0.1:4318')) {
+        retriedLoopback.add(key);
+        fallbackStatus.set(key, 'loading');
+        img!.src = `http://127.0.0.1:4318/sprites/crosspet/${characterId}/${pose}.webp`;
+        return;
+      }
       fallbackStatus.set(key, 'missing');
     };
-    img.src = getCrossPetSpriteUrl(characterId, pose);
+    img.src = primaryUrl;
     imageCache.set(key, img);
   }
 

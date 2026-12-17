@@ -144,4 +144,37 @@ describe('StudioEngine & HookAdapter', () => {
     expect(loaded3.roster[1].appearance.crosspetId).toBe('gpt');
     expect(loaded3.roster[1].reportsTo).toBe('Gemini (反重力总指挥)');
   });
+
+  it('compacts oversized history.jsonl above 2 MB while preserving the latest entries', () => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-hist-'));
+    tempDirs.push(dataDir);
+
+    const historyFile = path.join(dataDir, 'history.jsonl');
+    const pad = 'x'.repeat(2500);
+    const lines: string[] = [];
+    for (let i = 1; i <= 1100; i += 1) {
+      lines.push(
+        JSON.stringify({
+          id: `tl-${i}`,
+          timestamp: new Date().toISOString(),
+          type: 'tool.started',
+          projectId: 'proj-default',
+          agentName: 'Gemini',
+          department: 'hq',
+          summary: `entry-${i}-${pad}`,
+          severity: 'info',
+          isDemo: false,
+        }),
+      );
+    }
+    fs.writeFileSync(historyFile, `${lines.join('\n')}\n`, 'utf8');
+    expect(fs.statSync(historyFile).size).toBeGreaterThan(2 * 1024 * 1024);
+
+    const store = new JsonStore(dataDir);
+    store.loadAll(DEFAULT_SETTINGS, DEFAULT_MODEL_ROUTING_POLICY);
+
+    const compactedLines = fs.readFileSync(historyFile, 'utf8').trim().split('\n');
+    expect(compactedLines.length).toBe(800);
+    expect(JSON.parse(compactedLines[compactedLines.length - 1]).id).toBe('tl-1100');
+  });
 });

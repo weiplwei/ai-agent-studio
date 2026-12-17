@@ -11,7 +11,7 @@ import { ProjectMonitorDrawer } from './components/ProjectMonitorDrawer.js';
 import { CustomizeModal } from './components/CustomizeModal.js';
 
 export const App: React.FC = () => {
-  const { snapshot, connected, error, mcpState, apiCall } = useStudioConnection();
+  const { snapshot, connected, error, mcpState, refresh, apiCall } = useStudioConnection();
   const [selected, setSelected] = useState<SelectedEntity | null>(null);
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
   const [resetCameraSeq, setResetCameraSeq] = useState(0);
@@ -36,9 +36,27 @@ export const App: React.FC = () => {
 
   const handleUpdateSettings = async (patch: Partial<StudioSettings>) => {
     try {
-      await apiCall('/api/settings', { method: 'PATCH', body: JSON.stringify(patch) });
+      await apiCall('/api/settings', { method: 'POST', body: JSON.stringify(patch) });
+      await refresh();
     } catch (err) {
       showToast(err instanceof Error ? err.message : '更新设置失败');
+    }
+  };
+
+  const handleCustomizeRoster = async (
+    id: string,
+    patch: Record<string, unknown>,
+    successMsg: string,
+  ) => {
+    try {
+      await apiCall(`/api/roster/${encodeURIComponent(id)}`, {
+        method: 'POST',
+        body: JSON.stringify(patch),
+      });
+      await refresh();
+      showToast(successMsg);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '员工换装或档案更新失败');
     }
   };
 
@@ -124,13 +142,7 @@ export const App: React.FC = () => {
             const ag = snapshot.agents.find((a) => a.id === agentId);
             setSelected({ rosterId: ag?.rosterEmployeeId ?? null, agentId });
           }}
-          onCustomizeRoster={async (id, patch) => {
-            await apiCall(`/api/roster/${encodeURIComponent(id)}`, {
-              method: 'PATCH',
-              body: JSON.stringify(patch),
-            });
-            showToast('员工外观与档案已更新');
-          }}
+          onCustomizeRoster={(id, patch) => handleCustomizeRoster(id, patch, '员工外观与档案已更新')}
         />
       )}
 
@@ -187,13 +199,7 @@ export const App: React.FC = () => {
           snapshot={snapshot}
           onClose={() => setActiveModal(null)}
           onUpdateSettings={handleUpdateSettings}
-          onCustomizeRoster={async (id, patch) => {
-            await apiCall(`/api/roster/${encodeURIComponent(id)}`, {
-              method: 'PATCH',
-              body: JSON.stringify(patch),
-            });
-            showToast('员工服饰已更新');
-          }}
+          onCustomizeRoster={(id, patch) => handleCustomizeRoster(id, patch, '员工服饰已更新')}
           onSelectEmployee={(rosterId, boundAgentId) => setSelected({ rosterId, agentId: boundAgentId })}
         />
       )}

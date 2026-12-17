@@ -105,9 +105,12 @@ function loadSidecarPreloadJs(): string {
   return FALLBACK_PRELOAD_JS;
 }
 
-const ALLOWED_CORS_ORIGIN_RE = /^(?:plugin:\/\/[a-z0-9._-]+|vscode-webview:\/\/[a-z0-9._-]+|https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?)$/i;
+const ALLOWED_CORS_ORIGIN_RE = /^(?:plugin:\/\/[a-z0-9._-]+|vscode-webview:\/\/[a-z0-9._-]+|vscode-file:\/\/[a-z0-9._-]*|https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?|https:\/\/[a-z0-9.-]+\.googleusercontent\.com)$/i;
 
 function applyCorsHeaders(req: http.IncomingMessage, res: http.ServerResponse): void {
+  if (req.headers['access-control-request-private-network'] === 'true' || (req.method ?? '').toUpperCase() === 'OPTIONS') {
+    res.setHeader('Access-Control-Allow-Private-Network', 'true');
+  }
   const originHeader = req.headers.origin;
   if (typeof originHeader !== 'string' || !originHeader.trim()) return;
   const trimmed = originHeader.trim();
@@ -390,28 +393,28 @@ export async function startStudioHttpWsServer(opts: {
         return;
       }
 
-      // Roster customization
+      // Roster customization (accept both POST and PATCH for proxy/sandbox compatibility)
       const rosterMatch = pathname.match(/^\/api\/roster\/([^/]+)$/);
-      if (rosterMatch && method === 'PATCH') {
+      if (rosterMatch && (method === 'PATCH' || method === 'POST')) {
         const body = (await readJsonBody(req)) as Parameters<StudioEngine['customizeRosterEmployee']>[1];
         const emp = engine.customizeRosterEmployee(rosterMatch[1], body);
         if (!emp) {
           sendJson(res, 404, { ok: false, error: '员工不存在' });
           return;
         }
-        sendJson(res, 200, { ok: true, employee: emp });
+        sendJson(res, 200, { ok: true, employee: emp, snapshot: engine.getSnapshot() });
         return;
       }
 
       // Settings & Model Routing
-      if (pathname === '/api/settings' && method === 'PATCH') {
+      if (pathname === '/api/settings' && (method === 'PATCH' || method === 'POST')) {
         const body = (await readJsonBody(req)) as Record<string, unknown>;
         const settings = engine.updateSettings(body);
-        sendJson(res, 200, { ok: true, settings });
+        sendJson(res, 200, { ok: true, settings, snapshot: engine.getSnapshot() });
         return;
       }
 
-      if (pathname === '/api/model-routing' && method === 'PUT') {
+      if (pathname === '/api/model-routing' && (method === 'PUT' || method === 'POST')) {
         const body = (await readJsonBody(req)) as Parameters<StudioEngine['updateModelRouting']>[0];
         const policy = engine.updateModelRouting(body);
         sendJson(res, 200, { ok: true, modelRouting: policy });
