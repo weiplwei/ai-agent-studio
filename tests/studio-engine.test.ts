@@ -177,4 +177,64 @@ describe('StudioEngine & HookAdapter', () => {
     expect(compactedLines.length).toBe(800);
     expect(JSON.parse(compactedLines[compactedLines.length - 1]).id).toBe('tl-1100');
   });
+
+  it('re-binds the permanent roster employee across multi-turn idle/resume cycles without creating overflow clones', () => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-rebind-'));
+    tempDirs.push(dataDir);
+
+    const store = new JsonStore(dataDir);
+    const engine = new StudioEngine({
+      store,
+      defaultSettings: DEFAULT_SETTINGS,
+      defaultRouting: DEFAULT_MODEL_ROUTING_POLICY,
+      capabilities: DUMMY_CAPS,
+    });
+
+    const convId = 'conv-multiturn-gm';
+    engine.applyEvent({
+      id: 'ev-start',
+      dedupeKey: 'ev-start',
+      type: 'session.created',
+      timestamp: new Date().toISOString(),
+      source: 'transcript',
+      isDemo: false,
+      conversationId: convId,
+      modelRaw: 'gemini-4-neon-high',
+      isRunning: true,
+    });
+
+    let snap = engine.getSnapshot('live');
+    expect(snap.roster.find((r) => r.id === 'emp-gm')?.boundAgentId).toBe(convId);
+
+    // Finish turn -> employee unbinds and goes to rest
+    engine.syncAgentLiveness(convId, { isRunning: false });
+    snap = engine.getSnapshot('live');
+    expect(snap.roster.find((r) => r.id === 'emp-gm')?.boundAgentId).toBeNull();
+
+    // New user turn arrives -> syncAgentLiveness(true) must re-bind emp-gm immediately
+    engine.syncAgentLiveness(convId, { isRunning: true });
+    snap = engine.getSnapshot('live');
+    expect(snap.roster.find((r) => r.id === 'emp-gm')?.boundAgentId).toBe(convId);
+    expect(snap.agents.filter((a) => a.isLive && !a.rosterEmployeeId)).toHaveLength(0);
+
+    // Stale sweep unbinds, then follow-up tool.started must re-bind emp-gm too
+    engine.sweepStaleAgents(-1);
+    snap = engine.getSnapshot('live');
+    expect(snap.roster.find((r) => r.id === 'emp-gm')?.boundAgentId).toBeNull();
+
+    engine.applyEvent({
+      id: 'ev-tool-next',
+      dedupeKey: 'ev-tool-next',
+      type: 'tool.started',
+      timestamp: new Date().toISOString(),
+      source: 'hook',
+      isDemo: false,
+      conversationId: convId,
+      toolName: 'edit_file',
+      isRunning: true,
+    });
+    snap = engine.getSnapshot('live');
+    expect(snap.roster.find((r) => r.id === 'emp-gm')?.boundAgentId).toBe(convId);
+    expect(snap.agents.filter((a) => a.isLive && !a.rosterEmployeeId)).toHaveLength(0);
+  });
 });

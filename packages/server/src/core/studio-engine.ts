@@ -565,13 +565,16 @@ export class StudioEngine {
         }
 
         const inferred = inferDepartmentFromContext({
-          roleHint: event.roleHint,
+          roleHint: event.roleHint ?? agent.roleTitle,
           typeNameHint: event.typeNameHint,
           workState: mapped,
           toolName: event.toolName,
           filePath: event.modifiedFiles?.[0] ?? null,
           isRoot: !agent.parentId,
         });
+        if (!agent.rosterEmployeeId) {
+          this.bindRosterIfUnbound(agent, inferred.role, container);
+        }
         // Keep permanent employee's home department unless actively visiting QA/Meeting/Research
         if (!agent.rosterEmployeeId || mapped === 'testing' || mapped === 'researching' || mapped === 'planning') {
           agent.department = mapped === 'planning' && agent.childIds.length > 0 ? 'meeting_room' : inferred.department;
@@ -719,6 +722,18 @@ export class StudioEngine {
       }
     }
 
+    if (agent.isLive && !agent.rosterEmployeeId) {
+      const inferred = inferDepartmentFromContext({
+        roleHint: event.roleHint ?? agent.roleTitle,
+        typeNameHint: event.typeNameHint,
+        workState: agent.workState,
+        toolName: event.toolName,
+        filePath: event.modifiedFiles?.[0] ?? null,
+        isRoot: !agent.parentId,
+      });
+      this.bindRosterIfUnbound(agent, inferred.role, container);
+    }
+
     agent.stateLabel = WORK_STATE_LABELS[agent.workState];
 
     if (timelineSummary) {
@@ -811,10 +826,15 @@ export class StudioEngine {
       return;
     }
 
-    // Prefer unbound employee matching the role or department
-    const exactMatch = container.roster.find(
-      (r) => !r.boundAgentId && (r.role === preferredRole || r.department === ROLE_TO_PREF_DEPT[preferredRole]),
+    // Prefer unbound employee by exact existing displayName (e.g. multi-turn resume of "Gemini"), then role/dept, then any free seat
+    const nameMatch = container.roster.find(
+      (r) => !r.boundAgentId && r.name === agent.displayName,
     );
+    const exactMatch =
+      nameMatch ??
+      container.roster.find(
+        (r) => !r.boundAgentId && (r.role === preferredRole || r.department === ROLE_TO_PREF_DEPT[preferredRole]),
+      );
     const anyFree = exactMatch ?? container.roster.find((r) => !r.boundAgentId);
     if (anyFree) {
       anyFree.boundAgentId = agent.id;
@@ -901,6 +921,7 @@ export class StudioEngine {
   ): void {
     const agent = this.live.agents.get(conversationId);
     if (!agent) return;
+    const prevBound = agent.rosterEmployeeId;
     const changed = agent.isLive !== opts.isRunning;
     agent.isLive = opts.isRunning;
     if (opts.title && !agent.currentTaskSummary) {
@@ -908,7 +929,19 @@ export class StudioEngine {
     } else if (opts.summary && !agent.currentTaskSummary) {
       agent.currentTaskSummary = redactText(opts.summary, 120);
     }
-    if (!opts.isRunning && agent.workState !== 'completed' && agent.workState !== 'error') {
+    if (opts.isRunning) {
+      if (!agent.rosterEmployeeId) {
+        const inferred = inferDepartmentFromContext({
+          roleHint: agent.roleTitle,
+          isRoot: !agent.parentId,
+        });
+        this.bindRosterIfUnbound(agent, inferred.role, this.live);
+      }
+      if (agent.workState === 'idle' || agent.workState === 'completed') {
+        agent.workState = 'processing';
+        agent.stateLabel = WORK_STATE_LABELS.processing;
+      }
+    } else if (agent.workState !== 'completed' && agent.workState !== 'error') {
       agent.workState = 'idle';
       agent.stateLabel = WORK_STATE_LABELS.idle;
       agent.waitingReason = null;
@@ -920,7 +953,7 @@ export class StudioEngine {
         agent.rosterEmployeeId = null;
       }
     }
-    if (changed) this.scheduleNotify();
+    if (changed || prevBound !== agent.rosterEmployeeId) this.scheduleNotify();
   }
 
   sweepStaleAgents(staleWindowMs: number): void {

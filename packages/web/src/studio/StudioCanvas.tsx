@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import type { AgentInstance, AgentWorkState, AvatarAppearance, DepartmentId, RosterEmployee, StudioSnapshot } from '@studio/shared';
+import type { AgentInstance, AgentWorkState, AvatarAppearance, CrossPetCharacterId, DepartmentId, RosterEmployee, StudioSnapshot } from '@studio/shared';
 import {
   FURNITURE,
   SEAT_ANCHORS,
@@ -67,15 +67,45 @@ interface StudioCanvasProps {
   resetCameraSeq: number;
 }
 
-const DEFAULT_OVERFLOW_APPEARANCE: AvatarAppearance = {
-  crosspetId: 'doubao',
-  hairStyle: 'parted',
-  hairColor: '#4A5568',
-  skinTone: '#FFE0C4',
-  outfitColor: '#4A7C9B',
-  accentColor: '#F2CC8F',
-  accessory: 'hoodie_headphones',
+const DEPT_TO_CROSSPET: Record<DepartmentId, CrossPetCharacterId> = {
+  boss_office: 'gemini',
+  hq: 'gemini',
+  meeting_room: 'gemini',
+  architecture: 'gpt',
+  engineering: 'claude',
+  research: 'grok',
+  qa: 'qwen',
+  security_review: 'glm',
+  design: 'doubao',
+  docs: 'kimi',
+  devops: 'minimax',
+  lounge: 'doubao',
 };
+
+function appearanceForOverflowAgent(department: DepartmentId, displayName: string): AvatarAppearance {
+  const lower = displayName.toLowerCase();
+  let crosspetId: CrossPetCharacterId = DEPT_TO_CROSSPET[department] ?? 'claude';
+  if (lower.includes('gemini')) crosspetId = 'gemini';
+  else if (lower.includes('gpt')) crosspetId = 'gpt';
+  else if (lower.includes('claude')) crosspetId = 'claude';
+  else if (lower.includes('deepseek')) crosspetId = 'deepseek';
+  else if (lower.includes('grok')) crosspetId = 'grok';
+  else if (lower.includes('qwen') || displayName.includes('千问')) crosspetId = 'qwen';
+  else if (lower.includes('glm')) crosspetId = 'glm';
+  else if (lower.includes('kimi')) crosspetId = 'kimi';
+  else if (lower.includes('minimax')) crosspetId = 'minimax';
+  else if (lower.includes('doubao') || displayName.includes('豆包')) crosspetId = 'doubao';
+
+  return {
+    crosspetId,
+    hairStyle: 'parted',
+    hairColor: '#4A5568',
+    skinTone: '#FFE0C4',
+    outfitColor: '#4A7C9B',
+    accentColor: '#F2CC8F',
+    accessory: 'hoodie_headphones',
+  };
+}
 
 const BLOCKED_SET = buildBlockedSet();
 const GLASS_SEGMENTS = expandGlassPartitions();
@@ -324,7 +354,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           rosterId: null,
           agentId: ag.id,
           name: ag.displayName,
-          appearance: DEFAULT_OVERFLOW_APPEARANCE,
+          appearance: appearanceForOverflowAgent(ag.department, ag.displayName),
           workState: ag.workState,
           department: ag.department,
           isLiveBound: true,
@@ -347,6 +377,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
       } else {
         const deptChanged = existing.department !== ag.department;
         existing.name = ag.displayName;
+        existing.appearance = appearanceForOverflowAgent(ag.department, ag.displayName);
         existing.workState = ag.workState;
         existing.department = ag.department;
         existing.parentId = ag.parentId;
