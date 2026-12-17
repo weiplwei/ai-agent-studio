@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { App } from '@modelcontextprotocol/ext-apps';
 import type { StudioSnapshot } from '@studio/shared';
+import { registerMcpSpriteLoader } from '../studio/crosspet-sprites.js';
 
 export interface McpBridgeState {
   isMcpApp: boolean;
@@ -110,6 +111,13 @@ export function useStudioConnection() {
       .connect()
       .then(() => {
         if (cancelled) return;
+        registerMcpSpriteLoader(async (characterId, pose) => {
+          const res = await app.callServerTool({
+            name: 'studio_get_sprite',
+            arguments: { characterId, pose },
+          });
+          return (res?.structuredContent as { dataUrl?: string | null } | undefined)?.dataUrl ?? null;
+        });
         const caps = app.getHostCapabilities();
         const canMsg = Boolean(caps?.message);
         setMcpState({
@@ -148,6 +156,7 @@ export function useStudioConnection() {
 
     return () => {
       cancelled = true;
+      registerMcpSpriteLoader(null);
     };
   }, []);
 

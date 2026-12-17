@@ -190,6 +190,27 @@ export function resolveCrossPetPose(
 const imageCache = new Map<string, HTMLImageElement>();
 const fallbackStatus = new Map<string, 'loading' | 'ok' | 'missing'>();
 const retriedLoopback = new Set<string>();
+const retriedMcp = new Set<string>();
+
+type McpSpriteLoader = (characterId: string, pose: string) => Promise<string | null>;
+let mcpSpriteLoader: McpSpriteLoader | null = null;
+
+export function clearMissingSpriteCache(): void {
+  for (const [key, status] of fallbackStatus.entries()) {
+    if (status === 'missing') {
+      fallbackStatus.delete(key);
+      imageCache.delete(key);
+      retriedMcp.delete(key);
+    }
+  }
+}
+
+export function registerMcpSpriteLoader(loader: McpSpriteLoader | null): void {
+  mcpSpriteLoader = loader;
+  if (loader) {
+    clearMissingSpriteCache();
+  }
+}
 
 export function getCrossPetImage(characterId: CrossPetCharacterId, pose: CrossPetPose): HTMLImageElement | null {
   if (typeof Image === 'undefined') return null;
@@ -216,6 +237,22 @@ export function getCrossPetImage(characterId: CrossPetCharacterId, pose: CrossPe
         retriedLoopback.add(key);
         fallbackStatus.set(key, 'loading');
         img!.src = `http://127.0.0.1:4318/sprites/crosspet/${characterId}/${pose}.webp`;
+        return;
+      }
+      if (mcpSpriteLoader && !retriedMcp.has(key)) {
+        retriedMcp.add(key);
+        fallbackStatus.set(key, 'loading');
+        mcpSpriteLoader(characterId, pose)
+          .then((dataUrl) => {
+            if (dataUrl) {
+              img!.src = dataUrl;
+            } else {
+              fallbackStatus.set(key, 'missing');
+            }
+          })
+          .catch(() => {
+            fallbackStatus.set(key, 'missing');
+          });
         return;
       }
       fallbackStatus.set(key, 'missing');

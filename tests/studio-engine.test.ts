@@ -237,4 +237,67 @@ describe('StudioEngine & HookAdapter', () => {
     expect(snap.roster.find((r) => r.id === 'emp-gm')?.boundAgentId).toBe(convId);
     expect(snap.agents.filter((a) => a.isLive && !a.rosterEmployeeId)).toHaveLength(0);
   });
+
+  it('unbinds historical completed transcripts on boot and releases recently completed staff after staleWindowMs', () => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-hist-complete-'));
+    tempDirs.push(dataDir);
+
+    const store = new JsonStore(dataDir);
+    const engine = new StudioEngine({
+      store,
+      defaultSettings: DEFAULT_SETTINGS,
+      defaultRouting: DEFAULT_MODEL_ROUTING_POLICY,
+      capabilities: DUMMY_CAPS,
+    });
+
+    const oldTs = new Date(Date.now() - 120_000).toISOString();
+    engine.applyEvent({
+      id: 'ev-old-start',
+      dedupeKey: 'ev-old-start',
+      type: 'session.created',
+      timestamp: oldTs,
+      source: 'transcript',
+      isDemo: false,
+      conversationId: 'conv-old',
+      isRunning: false,
+    });
+    engine.applyEvent({
+      id: 'ev-old-done',
+      dedupeKey: 'ev-old-done',
+      type: 'task.completed',
+      timestamp: oldTs,
+      source: 'transcript',
+      isDemo: false,
+      conversationId: 'conv-old',
+      isRunning: false,
+    });
+    expect(engine.getSnapshot('live').roster.every((r) => r.boundAgentId === null)).toBe(true);
+
+    const liveId = 'conv-live-done';
+    engine.applyEvent({
+      id: 'ev-live-start',
+      dedupeKey: 'ev-live-start',
+      type: 'session.created',
+      timestamp: new Date().toISOString(),
+      source: 'hook',
+      isDemo: false,
+      conversationId: liveId,
+      isRunning: true,
+    });
+    engine.applyEvent({
+      id: 'ev-live-done',
+      dedupeKey: 'ev-live-done',
+      type: 'task.completed',
+      timestamp: new Date().toISOString(),
+      source: 'hook',
+      isDemo: false,
+      conversationId: liveId,
+      isRunning: false,
+    });
+    // Freshly completed keeps celebratory seat briefly
+    expect(engine.getSnapshot('live').roster.find((r) => r.id === 'emp-gm')?.boundAgentId).toBe(liveId);
+    // Once staleWindowMs elapses, sweep releases the seat back to the lounge
+    engine.sweepStaleAgents(-1);
+    expect(engine.getSnapshot('live').roster.find((r) => r.id === 'emp-gm')?.boundAgentId).toBeNull();
+  });
 });

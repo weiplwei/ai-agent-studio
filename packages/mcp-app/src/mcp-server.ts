@@ -14,6 +14,36 @@ import { bootStudioServer, HostLivenessGuard } from '@studio/server';
 const APP_URI = 'ui://antigravity-studio/app.html';
 const STUDIO_HTTP_URL = process.env.STUDIO_HTTP_URL || 'http://127.0.0.1:4318';
 
+const RESOURCE_UI_META = {
+  ui: {
+    prefersBorder: false,
+    csp: {
+      connectDomains: ['http://127.0.0.1:4318', 'ws://127.0.0.1:4318'],
+      resourceDomains: ['http://127.0.0.1:4318'],
+    },
+  },
+};
+
+function resolveCrossPetSpriteFile(characterId: string, pose: string): string | null {
+  if (!/^[a-z0-9-]+$/i.test(characterId) || !/^[a-z0-9-]+$/i.test(pose)) {
+    return null;
+  }
+  const roots = [
+    path.resolve(import.meta.dirname, '..', 'web', 'sprites', 'crosspet'),
+    path.resolve(import.meta.dirname, '..', '..', 'web', 'public', 'sprites', 'crosspet'),
+    path.resolve(process.cwd(), 'packages', 'web', 'public', 'sprites', 'crosspet'),
+  ];
+  for (const root of roots) {
+    const exact = path.join(root, characterId, `${pose}.webp`);
+    if (fs.existsSync(exact)) return exact;
+    if (pose !== 'idle') {
+      const fallback = path.join(root, characterId, 'idle.webp');
+      if (fs.existsSync(fallback)) return fallback;
+    }
+  }
+  return null;
+}
+
 type BootedServer = Awaited<ReturnType<typeof bootStudioServer>>;
 let embeddedServer: BootedServer | null = null;
 
@@ -148,15 +178,7 @@ async function main(): Promise<void> {
           name: 'AI Agent Studio (反重力 Q版虚拟工作室)',
           description: 'Interactive 2.5D isometric Q-version multi-agent virtual studio UI',
           mimeType: 'text/html;profile=mcp-app',
-          _meta: {
-            ui: {
-              prefersBorder: false,
-              csp: {
-                connectDomains: ['http://127.0.0.1:4318', 'ws://127.0.0.1:4318'],
-                resourceDomains: ['http://127.0.0.1:4318'],
-              },
-            },
-          },
+          _meta: RESOURCE_UI_META,
         },
       ],
     };
@@ -173,6 +195,7 @@ async function main(): Promise<void> {
           {
             uri: APP_URI,
             mimeType: 'text/html;profile=mcp-app',
+            _meta: RESOURCE_UI_META,
             text: `<!doctype html><html><body style="font-family:sans-serif;padding:24px;background:#fdf7ec;color:#3d2c21"><h2>AI Agent Studio 单文件前端未构建</h2><p>请在项目根目录执行 <code>npm run build</code> 后重新打开。</p></body></html>`,
           },
         ],
@@ -184,6 +207,7 @@ async function main(): Promise<void> {
         {
           uri: APP_URI,
           mimeType: 'text/html;profile=mcp-app',
+          _meta: RESOURCE_UI_META,
           text: html,
         },
       ],
@@ -240,12 +264,45 @@ async function main(): Promise<void> {
             ui: { visibility: ['app'] },
           },
         },
+        {
+          name: 'studio_get_sprite',
+          title: 'Read CrossPet Sprite Data URL',
+          description: 'App-only tool returning a CrossPet WebP sprite as a data URL when sandbox CSP blocks localhost images',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              characterId: { type: 'string' },
+              pose: { type: 'string' },
+            },
+            required: ['characterId'],
+          },
+          _meta: {
+            ui: { visibility: ['app'] },
+          },
+        },
       ],
     };
   });
 
   server.setRequestHandler(CallToolRequestSchema, async (req) => {
     const name = req.params.name;
+    if (name === 'studio_get_sprite') {
+      const args = (req.params.arguments ?? {}) as { characterId?: string; pose?: string };
+      const characterId = String(args.characterId ?? '').trim();
+      const pose = String(args.pose ?? 'idle').trim() || 'idle';
+      const filePath = resolveCrossPetSpriteFile(characterId, pose);
+      if (!filePath) {
+        return {
+          content: [{ type: 'text', text: `Sprite not found: ${characterId}/${pose}` }],
+          structuredContent: { ok: false, dataUrl: null },
+        };
+      }
+      const b64 = fs.readFileSync(filePath).toString('base64');
+      return {
+        content: [{ type: 'text', text: 'OK' }],
+        structuredContent: { ok: true, dataUrl: `data:image/webp;base64,${b64}` },
+      };
+    }
     if (name === 'studio_mutate') {
       await ensureEmbeddedServerStarted();
       const args = (req.params.arguments ?? {}) as { path?: string; method?: string; body?: unknown };

@@ -689,6 +689,14 @@ export class StudioEngine {
           this.awardRealCompletion(agent, container);
           container.celebrationTrigger += 1;
         }
+        // Historical completions replayed at boot (>30s old) immediately return staff to lounge
+        if (agent.rosterEmployeeId && Date.now() - new Date(event.timestamp).getTime() > 30_000) {
+          const emp = container.roster.find((r) => r.id === agent.rosterEmployeeId);
+          if (emp && emp.boundAgentId === agent.id) {
+            emp.boundAgentId = null;
+          }
+          agent.rosterEmployeeId = null;
+        }
         timelineSeverity = 'success';
         timelineSummary = `${agent.displayName} 完成任务交付`;
         break;
@@ -960,21 +968,30 @@ export class StudioEngine {
     const now = Date.now();
     let changed = false;
     for (const agent of this.live.agents.values()) {
-      if (!agent.isLive) continue;
       const age = now - new Date(agent.updatedAt).getTime();
-      if (age > staleWindowMs && agent.workState !== 'awaiting_approval') {
-        agent.isLive = false;
-        if (agent.workState !== 'completed' && agent.workState !== 'error') {
-          agent.workState = 'idle';
-          agent.stateLabel = WORK_STATE_LABELS.idle;
-        }
-        if (agent.rosterEmployeeId) {
-          const emp = this.live.roster.find((r) => r.id === agent.rosterEmployeeId);
-          if (emp && emp.boundAgentId === agent.id) {
-            emp.boundAgentId = null;
+      if (agent.isLive) {
+        if (age > staleWindowMs && agent.workState !== 'awaiting_approval') {
+          agent.isLive = false;
+          if (agent.workState !== 'completed' && agent.workState !== 'error') {
+            agent.workState = 'idle';
+            agent.stateLabel = WORK_STATE_LABELS.idle;
           }
-          agent.rosterEmployeeId = null;
+          if (agent.rosterEmployeeId) {
+            const emp = this.live.roster.find((r) => r.id === agent.rosterEmployeeId);
+            if (emp && emp.boundAgentId === agent.id) {
+              emp.boundAgentId = null;
+            }
+            agent.rosterEmployeeId = null;
+          }
+          changed = true;
         }
+      } else if (agent.rosterEmployeeId && age > staleWindowMs) {
+        // After recent completion celebration (~staleWindowMs), unbind seat so employee walks back to Break Lounge
+        const emp = this.live.roster.find((r) => r.id === agent.rosterEmployeeId);
+        if (emp && emp.boundAgentId === agent.id) {
+          emp.boundAgentId = null;
+        }
+        agent.rosterEmployeeId = null;
         changed = true;
       }
     }
