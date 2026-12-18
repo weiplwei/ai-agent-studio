@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { App } from '@modelcontextprotocol/ext-apps';
 import type { StudioSnapshot } from '@studio/shared';
 import { registerMcpSpriteLoader } from '../studio/crosspet-sprites.js';
+import { registerMcpStickerLoader } from '../studio/lounge-antics.js';
+import { registerMcpBackdropLoader } from '../studio/studio-backdrop.js';
 
 export interface McpBridgeState {
   isMcpApp: boolean;
@@ -118,6 +120,33 @@ export function useStudioConnection() {
           });
           return (res?.structuredContent as { dataUrl?: string | null } | undefined)?.dataUrl ?? null;
         });
+        registerMcpStickerLoader(async (query) => {
+          const res = await app.callServerTool({
+            name: 'studio_get_lounge_sticker',
+            arguments: {
+              action: query.action,
+              target: query.target,
+              supervisor: query.supervisor,
+              slackingKind: query.slackingKind,
+            },
+          });
+          return (
+            (res?.structuredContent as { name?: string | null; isAnimated?: boolean; dataUrl?: string | null } | undefined)
+              ? {
+                  name: (res.structuredContent as { name?: string | null }).name ?? null,
+                  isAnimated: (res.structuredContent as { isAnimated?: boolean }).isAnimated,
+                  dataUrl: (res.structuredContent as { dataUrl?: string | null }).dataUrl ?? null,
+                }
+              : null
+          );
+        });
+        registerMcpBackdropLoader(async (theme) => {
+          const res = await app.callServerTool({
+            name: 'studio_get_backdrop',
+            arguments: { theme },
+          });
+          return (res?.structuredContent as { dataUrl?: string | null } | undefined)?.dataUrl ?? null;
+        });
         const caps = app.getHostCapabilities();
         const canMsg = Boolean(caps?.message);
         setMcpState({
@@ -157,6 +186,8 @@ export function useStudioConnection() {
     return () => {
       cancelled = true;
       registerMcpSpriteLoader(null);
+      registerMcpStickerLoader(null);
+      registerMcpBackdropLoader(null);
     };
   }, []);
 

@@ -10,6 +10,12 @@ import { DemoAdapter } from './adapters/demo-adapter.js';
 import { startStudioHttpWsServer } from './api/http-ws-server.js';
 
 export { HostLivenessGuard, parseLoopbackAddress };
+export {
+  listLoungeStickers,
+  matchLoungeSticker,
+  resolveLoungeStickerDir,
+  resolveSafeLoungeStickerPath,
+} from './adapters/lounge-stickers.js';
 
 export async function bootStudioServer(
   overrides: Parameters<typeof loadConfig>[0] & {

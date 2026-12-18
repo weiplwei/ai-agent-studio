@@ -251,11 +251,13 @@ export type DayNightMode = 'auto' | 'morning' | 'day' | 'sunset' | 'night';
 export type WeatherMode = 'clear' | 'rain' | 'snow' | 'sakura';
 
 export type AvatarStyle = 'crosspet' | 'chibi_vector';
+export type BackdropStyle = 'illustrated' | 'procedural';
 
 export interface StudioSettings {
   maxConcurrency: number;
   maxVisibleAgents: number;
   avatarStyle: AvatarStyle;
+  backdropStyle?: BackdropStyle;
   officeTheme: OfficeTheme;
   dayNightMode: DayNightMode;
   weather: WeatherMode;
@@ -264,6 +266,7 @@ export interface StudioSettings {
   muted: boolean;
   showDecorProps: boolean;
   showPet: boolean;
+  loungeStickerDir?: string;
 }
 
 export interface ModelTierConfig {

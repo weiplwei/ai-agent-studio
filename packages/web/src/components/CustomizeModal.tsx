@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   DEPARTMENTS,
   ENTERTAINMENT_DISCLAIMER,
   type AvatarStyle,
+  type BackdropStyle,
   type CrossPetCharacterId,
   type OfficeTheme,
   type RosterEmployee,
@@ -13,11 +14,18 @@ import {
   CROSSPET_CATALOG,
   getCrossPetSpriteUrl,
   getOutfitsForCrossPet,
+  resolveCrossPetBaseUrl,
 } from '../studio/crosspet-sprites.js';
+import {
+  computeLoungeAchievements,
+  loadLoungeStats,
+  type LoungeAnticStats,
+} from '../studio/lounge-antics.js';
 
 interface CustomizeModalProps {
   mode: 'customize' | 'achievements';
   snapshot: StudioSnapshot;
+  loungeStats?: LoungeAnticStats;
   onClose: () => void;
   onUpdateSettings: (patch: Partial<StudioSettings>) => Promise<void>;
   onCustomizeRoster: (
@@ -30,12 +38,50 @@ interface CustomizeModalProps {
 export const CustomizeModal: React.FC<CustomizeModalProps> = ({
   mode,
   snapshot,
+  loungeStats,
   onClose,
   onUpdateSettings,
   onCustomizeRoster,
   onSelectEmployee,
 }) => {
   const { settings, roster, achievements } = snapshot;
+  const [stickerDirDraft, setStickerDirDraft] = useState(settings.loungeStickerDir ?? '');
+  const [stickerStatus, setStickerStatus] = useState<{
+    dir: string;
+    exists: boolean;
+    count: number;
+  } | null>(null);
+
+  useEffect(() => {
+    setStickerDirDraft(settings.loungeStickerDir ?? '');
+  }, [settings.loungeStickerDir]);
+
+  useEffect(() => {
+    if (mode !== 'customize') return;
+    let cancelled = false;
+    const base = resolveCrossPetBaseUrl();
+    const url = `${base}/api/lounge-stickers`;
+    window
+      .fetch(url)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { dir?: string; exists?: boolean; files?: unknown[] } | null) => {
+        if (cancelled || !data) return;
+        setStickerStatus({
+          dir: data.dir ?? '',
+          exists: Boolean(data.exists),
+          count: Array.isArray(data.files) ? data.files.length : 0,
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [mode, settings.loungeStickerDir]);
+
+  const allAchievements =
+    mode === 'achievements'
+      ? [...achievements, ...computeLoungeAchievements(loungeStats ?? loadLoungeStats())]
+      : achievements;
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -56,7 +102,7 @@ export const CustomizeModal: React.FC<CustomizeModalProps> = ({
                 {ENTERTAINMENT_DISCLAIMER}
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 10 }}>
-                {achievements.map((ach) => (
+                {allAchievements.map((ach) => (
                   <div
                     key={ach.id}
                     className="cozy-card"
@@ -102,7 +148,25 @@ export const CustomizeModal: React.FC<CustomizeModalProps> = ({
               </div>
 
               <div className="cozy-card">
-                <h4>办公室主题与装饰</h4>
+                <h4>场景画风与主题装饰</h4>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', marginBottom: 10 }}>
+                  {([
+                    ['illustrated', '✨ 精装手绘工作室 (Nano Banana)'],
+                    ['procedural', '🪵 经典矢量工作室'],
+                  ] as Array<[BackdropStyle, string]>).map(([styleId, label]) => {
+                    const active = (settings.backdropStyle ?? 'illustrated') === styleId;
+                    return (
+                      <button
+                        key={styleId}
+                        type="button"
+                        className={`cozy-btn ${active ? 'primary' : ''}`}
+                        onClick={() => onUpdateSettings({ backdropStyle: styleId })}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
                   {([
                     ['warm_oak', '🪵 暖橡木工坊'],
@@ -137,6 +201,36 @@ export const CustomizeModal: React.FC<CustomizeModalProps> = ({
                     />
                     显示工作室吉祥物「Mochi 小柴」
                   </label>
+                </div>
+              </div>
+
+              <div className="cozy-card">
+                <h4>🎬 本地休息区表情包剧场</h4>
+                <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginBottom: 8 }}>
+                  触发休息区敲打、鞭策、泡面舞或点名时，优先从你本机的表情素材文件夹弹出剧场动图（仅本地读取，不上传或打包进开源包）。
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                  <input
+                    className="cozy-input"
+                    style={{ flex: 1, minWidth: 200 }}
+                    placeholder="默认自动检测：~/Pictures/AI Agent（留空即可）"
+                    value={stickerDirDraft}
+                    onChange={(e) => setStickerDirDraft(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="cozy-btn primary"
+                    onClick={() => void onUpdateSettings({ loungeStickerDir: stickerDirDraft.trim() })}
+                  >
+                    💾 保存路径
+                  </button>
+                </div>
+                <div style={{ fontSize: 11, marginTop: 6, color: stickerStatus?.exists && stickerStatus.count > 0 ? '#2F6653' : 'var(--ink-muted)' }}>
+                  {stickerStatus
+                    ? stickerStatus.exists && stickerStatus.count > 0
+                      ? `✅ 已检测到 ${stickerStatus.count} 个本地素材 (${stickerStatus.dir})`
+                      : `当前目录暂无可用图片素材 (${stickerStatus.dir})，将自动使用内置 CrossPet 剧场卡片`
+                    : '正在检查本地素材目录…'}
                 </div>
               </div>
 

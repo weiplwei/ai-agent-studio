@@ -113,7 +113,44 @@ export type CrossPetPose =
   | 'happy-2'
   | 'sleeping'
   | 'sleeping-2'
-  | 'bye';
+  | 'bye'
+  | 'yawn'
+  | 'drink'
+  | 'stretch'
+  | 'hum'
+  | 'edge_left_peek'
+  | 'edge_right_peek'
+  | 'surprised'
+  | 'roll_call'
+  | 'dizzy'
+  | 'sulk'
+  | 'puffed'
+  | 'annoyed'
+  | 'swamped_left'
+  | 'swamped_right'
+  | 'redhot'
+  | 'pat'
+  | 'pat-2'
+  | 'coaxed'
+  | 'forgiven'
+  | 'sorry'
+  | 'proud';
+
+export function resolveSafePoseForCharacter(
+  characterId: CrossPetCharacterId,
+  pose: CrossPetPose,
+): CrossPetPose {
+  if (characterId === 'claude') {
+    if (pose === 'sleeping') return 'sleeping-2';
+    if (pose === 'pat') return 'pat-2';
+    if (pose === 'happy') return 'happy-2';
+    if (pose === 'reading') return 'reading-2';
+  }
+  if (pose === 'sorry' && characterId !== 'claude') {
+    return 'sulk';
+  }
+  return pose;
+}
 
 export function resolveCrossPetBaseUrl(): string {
   if (typeof window === 'undefined') return '';

@@ -348,19 +348,10 @@ function getOrBuildStaticLayer(
   return canvas;
 }
 
-export function renderStudioFloor(
+export function renderActiveRoomHighlights(
   ctx: CanvasRenderingContext2D,
-  theme: OfficeTheme,
-  dayNightMode: DayNightMode,
-  showDecorProps: boolean,
   activeRooms: Set<string>,
-  nowMs: number,
 ): void {
-  const staticCanvas = getOrBuildStaticLayer(theme, dayNightMode, showDecorProps);
-  if (staticCanvas) {
-    ctx.drawImage(staticCanvas, -CACHE_ORIGIN_X, -CACHE_ORIGIN_Y);
-  }
-
   for (const room of ROOMS) {
     if (!activeRooms.has(room.id)) continue;
     const c0 = tileToScreen(room.x, room.y);
@@ -379,6 +370,22 @@ export function renderStudioFloor(
     ctx.stroke();
     ctx.restore();
   }
+}
+
+export function renderStudioFloor(
+  ctx: CanvasRenderingContext2D,
+  theme: OfficeTheme,
+  dayNightMode: DayNightMode,
+  showDecorProps: boolean,
+  activeRooms: Set<string>,
+  nowMs: number,
+): void {
+  const staticCanvas = getOrBuildStaticLayer(theme, dayNightMode, showDecorProps);
+  if (staticCanvas) {
+    ctx.drawImage(staticCanvas, -CACHE_ORIGIN_X, -CACHE_ORIGIN_Y);
+  }
+
+  renderActiveRoomHighlights(ctx, activeRooms);
   void nowMs;
 }
 

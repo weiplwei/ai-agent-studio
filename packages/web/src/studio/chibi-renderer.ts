@@ -1,5 +1,13 @@
 import type { AgentWorkState, AvatarAppearance, AvatarStyle } from '@studio/shared';
-import { getCrossPetImage, resolveCrossPetPose } from './crosspet-sprites.js';
+import { getCrossPetImage, resolveCrossPetPose, resolveSafePoseForCharacter } from './crosspet-sprites.js';
+import type { ActorLoungeRenderState } from './lounge-antics.js';
+import {
+  renderBonkStickEffect,
+  renderCoaxHearts,
+  renderComicBubble,
+  renderMegaphoneBurst,
+  renderNoodleCupCostume,
+} from './lounge-effects.js';
 
 export interface ChibiDrawParams {
   x: number;
@@ -19,6 +27,7 @@ export interface ChibiDrawParams {
   isDemo: boolean;
   phaseOffsetMs?: number;
   skipOverlay?: boolean;
+  loungeAntic?: ActorLoungeRenderState | null;
 }
 
 const CROSSPET_SPRITE_HEIGHT = 60;
@@ -38,9 +47,11 @@ export function renderChibiCharacter(ctx: CanvasRenderingContext2D, p: ChibiDraw
     reducedMotion,
   } = p;
 
+  const activeAntic = !isLiveBound && workState === 'idle' ? p.loungeAntic ?? null : null;
+
   if (avatarStyle === 'crosspet') {
     const charId = appearance.crosspetId ?? 'doubao';
-    const pose = resolveCrossPetPose(
+    const basePose = resolveCrossPetPose(
       workState,
       isWalking,
       isLiveBound,
@@ -49,9 +60,12 @@ export function renderChibiCharacter(ctx: CanvasRenderingContext2D, p: ChibiDraw
       charId,
       p.phaseOffsetMs ?? 0,
     );
+    const pose = activeAntic
+      ? resolveSafePoseForCharacter(charId, activeAntic.poseOverride)
+      : basePose;
     const sprite = getCrossPetImage(charId, pose);
     if (sprite) {
-      renderCrossPetSprite(ctx, p, sprite, facingLeft);
+      renderCrossPetSprite(ctx, p, sprite, facingLeft, activeAntic);
       return;
     }
   }
@@ -262,6 +276,17 @@ export function renderChibiCharacter(ctx: CanvasRenderingContext2D, p: ChibiDraw
     ctx.stroke();
   }
 
+  if (activeAntic?.phase === 'slacking' && activeAntic.slackingKind === 'noodle_dance') {
+    renderNoodleCupCostume(
+      ctx,
+      x,
+      y,
+      nowMs,
+      activeAntic.noodleVariant ?? 'seafood',
+      reducedMotion,
+    );
+  }
+
   if (!p.skipOverlay) {
     renderOverheadBadge(ctx, x, headY - 24, workState, isLiveBound, nowMs, reducedMotion, p.stepProgress);
     renderNamePill(ctx, x, y, p.name, isLiveBound, isSelected, p.isTopExecutive);
@@ -287,6 +312,7 @@ export function renderCharacterOverlay(
     labelOffsetY = 0,
   } = p;
 
+  const activeAntic = !isLiveBound && workState === 'idle' ? p.loungeAntic ?? null : null;
   const isCrossPet = avatarStyle === 'crosspet' && Boolean(getCrossPetImage(p.appearance.crosspetId ?? 'doubao', 'idle'));
   const bounce = reducedMotion
     ? 0
@@ -299,7 +325,16 @@ export function renderCharacterOverlay(
           : Math.sin(nowMs * 0.004) * 1;
 
   ctx.save();
-  if (isCrossPet && !isLiveBound && workState === 'idle' && !reducedMotion && Math.floor((nowMs + phaseOffsetMs) / 1600) % 12 === 11) {
+  const isPassiveNap =
+    isCrossPet &&
+    !activeAntic &&
+    !isLiveBound &&
+    workState === 'idle' &&
+    !reducedMotion &&
+    Math.floor((nowMs + phaseOffsetMs) / 1600) % 12 === 11;
+  const isAnticNap = activeAntic?.phase === 'slacking' && activeAntic.slackingKind === 'nap' && !activeAntic.isHoverPeek;
+
+  if ((isPassiveNap || isAnticNap) && !reducedMotion) {
     const zFloat = ((nowMs + phaseOffsetMs) * 0.02) % 14;
     ctx.font = '700 10px sans-serif';
     ctx.fillStyle = 'rgba(92, 118, 141, 0.85)';
@@ -307,7 +342,18 @@ export function renderCharacterOverlay(
   }
 
   const badgeY = isCrossPet ? y - CROSSPET_SPRITE_HEIGHT - 4 + bounce : y + bounce - 47;
-  renderOverheadBadge(ctx, x, badgeY, workState, isLiveBound, nowMs, reducedMotion, p.stepProgress);
+  if (activeAntic) {
+    if (activeAntic.phase === 'bonked') {
+      renderBonkStickEffect(ctx, x, y, activeAntic.elapsedMs, reducedMotion);
+    } else if (activeAntic.phase === 'megaphone_rally') {
+      renderMegaphoneBurst(ctx, x, y, activeAntic.elapsedMs, reducedMotion);
+    } else if (activeAntic.phase === 'coaxed') {
+      renderCoaxHearts(ctx, x, y, activeAntic.elapsedMs, reducedMotion);
+    }
+    renderComicBubble(ctx, x, badgeY + 4, activeAntic.bubbleText, activeAntic.bubbleTone);
+  } else {
+    renderOverheadBadge(ctx, x, badgeY, workState, isLiveBound, nowMs, reducedMotion, p.stepProgress);
+  }
   renderNamePill(ctx, x, (isCrossPet ? y + 2 : y) + labelOffsetY, p.name, isLiveBound, isSelected, p.isTopExecutive, p.isDemo);
   ctx.restore();
 }
@@ -317,13 +363,34 @@ function renderCrossPetSprite(
   p: ChibiDrawParams,
   sprite: HTMLImageElement,
   facingLeft: boolean,
+  activeAntic: ActorLoungeRenderState | null = null,
 ): void {
   const { x, y, workState, isLiveBound, isSelected, isWalking, nowMs, reducedMotion } = p;
-  const bounce = reducedMotion
+  let bounce = reducedMotion
     ? 0
     : isWalking
       ? Math.abs(Math.sin(nowMs * 0.015)) * -3.5
       : Math.sin(nowMs * 0.004) * 1.1;
+  let scaleX = 1;
+  let scaleY = 1;
+  let tiltRad = 0;
+
+  if (activeAntic && !reducedMotion) {
+    if (activeAntic.phase === 'caught' && activeAntic.elapsedMs < 600) {
+      bounce = -Math.sin((activeAntic.elapsedMs / 600) * Math.PI) * 11;
+    } else if (activeAntic.phase === 'slacking' && activeAntic.slackingKind === 'noodle_dance') {
+      bounce = -Math.abs(Math.sin(nowMs * 0.012)) * 4.5;
+      tiltRad = Math.sin(nowMs * 0.012) * 0.08;
+    } else if (activeAntic.phase === 'bonked' && activeAntic.elapsedMs < 1700) {
+      const impact = (activeAntic.elapsedMs % 420) / 420;
+      if (impact > 0.35 && impact < 0.72) {
+        scaleY = 0.88;
+        scaleX = 1.09;
+      }
+    } else if (activeAntic.phase === 'whipped' && activeAntic.partnerScreenPos) {
+      tiltRad = Math.sin(nowMs * 0.03) * 0.05;
+    }
+  }
 
   const targetH = CROSSPET_SPRITE_HEIGHT;
   const ratio = sprite.naturalWidth / Math.max(1, sprite.naturalHeight);
@@ -367,22 +434,45 @@ function renderCrossPetSprite(
   // Draw CrossPet WebP anchored at feet (y + 10)
   ctx.save();
   ctx.translate(x, y + 10 + bounce);
-  if (facingLeft) {
-    ctx.scale(-1, 1);
+  if (tiltRad !== 0) {
+    ctx.rotate(tiltRad);
   }
+  ctx.scale((facingLeft ? -1 : 1) * scaleX, scaleY);
   ctx.drawImage(sprite, -targetW / 2, -targetH, targetW, targetH);
   ctx.restore();
 
+  if (activeAntic?.phase === 'slacking' && activeAntic.slackingKind === 'noodle_dance') {
+    renderNoodleCupCostume(
+      ctx,
+      x,
+      y,
+      nowMs,
+      activeAntic.noodleVariant ?? 'seafood',
+      reducedMotion,
+    );
+  }
+
   if (!p.skipOverlay) {
     const phase = p.phaseOffsetMs ?? 0;
-    if (!isLiveBound && workState === 'idle' && !reducedMotion && Math.floor((nowMs + phase) / 1600) % 12 === 11) {
+    if (!activeAntic && !isLiveBound && workState === 'idle' && !reducedMotion && Math.floor((nowMs + phase) / 1600) % 12 === 11) {
       const zFloat = ((nowMs + phase) * 0.02) % 14;
       ctx.font = '700 10px sans-serif';
       ctx.fillStyle = 'rgba(92, 118, 141, 0.85)';
       ctx.fillText('Zzz', x + 15, y - targetH + 12 - zFloat);
     }
 
-    renderOverheadBadge(ctx, x, y - targetH - 4 + bounce, workState, isLiveBound, nowMs, reducedMotion, p.stepProgress);
+    if (activeAntic) {
+      if (activeAntic.phase === 'bonked') {
+        renderBonkStickEffect(ctx, x, y, activeAntic.elapsedMs, reducedMotion);
+      } else if (activeAntic.phase === 'megaphone_rally') {
+        renderMegaphoneBurst(ctx, x, y, activeAntic.elapsedMs, reducedMotion);
+      } else if (activeAntic.phase === 'coaxed') {
+        renderCoaxHearts(ctx, x, y, activeAntic.elapsedMs, reducedMotion);
+      }
+      renderComicBubble(ctx, x, y - targetH + bounce, activeAntic.bubbleText, activeAntic.bubbleTone);
+    } else {
+      renderOverheadBadge(ctx, x, y - targetH - 4 + bounce, workState, isLiveBound, nowMs, reducedMotion, p.stepProgress);
+    }
     renderNamePill(ctx, x, y + 2, p.name, isLiveBound, isSelected, p.isTopExecutive);
   }
   ctx.restore();

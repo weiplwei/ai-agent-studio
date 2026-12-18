@@ -9,7 +9,7 @@ import {
   ReadResourceRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 import type { StudioSnapshot } from '@studio/shared';
-import { bootStudioServer, HostLivenessGuard } from '@studio/server';
+import { bootStudioServer, HostLivenessGuard, matchLoungeSticker } from '@studio/server';
 
 const APP_URI = 'ui://antigravity-studio/app.html';
 const STUDIO_HTTP_URL = process.env.STUDIO_HTTP_URL || 'http://127.0.0.1:4318';
@@ -25,7 +25,7 @@ const RESOURCE_UI_META = {
 };
 
 function resolveCrossPetSpriteFile(characterId: string, pose: string): string | null {
-  if (!/^[a-z0-9-]+$/i.test(characterId) || !/^[a-z0-9-]+$/i.test(pose)) {
+  if (!/^[a-z0-9-]+$/i.test(characterId) || !/^[a-z0-9_-]+$/i.test(pose)) {
     return null;
   }
   const roots = [
@@ -40,6 +40,23 @@ function resolveCrossPetSpriteFile(characterId: string, pose: string): string | 
       const fallback = path.join(root, characterId, 'idle.webp');
       if (fs.existsSync(fallback)) return fallback;
     }
+  }
+  return null;
+}
+
+const VALID_BACKDROP_THEMES = new Set(['warm_oak', 'mint_studio', 'sunset_loft']);
+
+function resolveStudioBackdropFile(theme: string): string | null {
+  const safeTheme = String(theme || '').trim();
+  if (!VALID_BACKDROP_THEMES.has(safeTheme)) return null;
+  const roots = [
+    path.resolve(import.meta.dirname, '..', 'web', 'studio-bg'),
+    path.resolve(import.meta.dirname, '..', '..', 'web', 'public', 'studio-bg'),
+    path.resolve(process.cwd(), 'packages', 'web', 'public', 'studio-bg'),
+  ];
+  for (const root of roots) {
+    const candidate = path.join(root, `${safeTheme}.webp`);
+    if (fs.existsSync(candidate)) return candidate;
   }
   return null;
 }
@@ -280,12 +297,94 @@ async function main(): Promise<void> {
             ui: { visibility: ['app'] },
           },
         },
+        {
+          name: 'studio_get_lounge_sticker',
+          title: 'Read Local Lounge Theater Sticker',
+          description: 'App-only tool returning a matched local meme GIF/WebP/PNG as a data URL when sandbox CSP blocks localhost images',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              action: { type: 'string' },
+              target: { type: 'string' },
+              supervisor: { type: 'string' },
+              slackingKind: { type: 'string' },
+            },
+            required: ['action'],
+          },
+          _meta: {
+            ui: { visibility: ['app'] },
+          },
+        },
+        {
+          name: 'studio_get_backdrop',
+          title: 'Read Studio Backdrop Data URL',
+          description: 'App-only tool returning the illustrated 2.5D studio backdrop WebP as a data URL when sandbox CSP blocks localhost images',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              theme: { type: 'string' },
+            },
+            required: ['theme'],
+          },
+          _meta: {
+            ui: { visibility: ['app'] },
+          },
+        },
       ],
     };
   });
 
   server.setRequestHandler(CallToolRequestSchema, async (req) => {
     const name = req.params.name;
+    if (name === 'studio_get_backdrop') {
+      const args = (req.params.arguments ?? {}) as { theme?: string };
+      const filePath = resolveStudioBackdropFile(String(args.theme ?? 'warm_oak'));
+      if (!filePath) {
+        return {
+          content: [{ type: 'text', text: 'Backdrop not found' }],
+          structuredContent: { ok: false, dataUrl: null },
+        };
+      }
+      const b64 = fs.readFileSync(filePath).toString('base64');
+      return {
+        content: [{ type: 'text', text: 'OK' }],
+        structuredContent: { ok: true, dataUrl: `data:image/webp;base64,${b64}` },
+      };
+    }
+    if (name === 'studio_get_lounge_sticker') {
+      const args = (req.params.arguments ?? {}) as {
+        action?: string;
+        target?: string;
+        supervisor?: string;
+        slackingKind?: string;
+      };
+      const configuredDir = embeddedServer?.engine.getSettings().loungeStickerDir;
+      const matched = matchLoungeSticker(
+        {
+          action: String(args.action ?? ''),
+          target: args.target ? String(args.target) : undefined,
+          supervisor: args.supervisor ? String(args.supervisor) : undefined,
+          slackingKind: args.slackingKind ? String(args.slackingKind) : undefined,
+        },
+        configuredDir,
+      );
+      if (!matched || matched.size > 6 * 1024 * 1024) {
+        return {
+          content: [{ type: 'text', text: 'No local lounge sticker matched' }],
+          structuredContent: { ok: false, name: null, isAnimated: false, dataUrl: null },
+        };
+      }
+      const b64 = fs.readFileSync(matched.fullPath).toString('base64');
+      return {
+        content: [{ type: 'text', text: 'OK' }],
+        structuredContent: {
+          ok: true,
+          name: matched.name,
+          isAnimated: matched.isAnimated,
+          dataUrl: `data:${matched.mimeType};base64,${b64}`,
+        },
+      };
+    }
     if (name === 'studio_get_sprite') {
       const args = (req.params.arguments ?? {}) as { characterId?: string; pose?: string };
       const characterId = String(args.characterId ?? '').trim();

@@ -6,18 +6,39 @@ import {
   WORLD_BOUNDS,
   buildBlockedSet,
   expandGlassPartitions,
+  isTileWalkable,
   tileToScreen,
 } from './iso-map.js';
 import { findNearestWalkable, findPath, type GridStep } from './pathfinding.js';
 import {
   getStudioPetPosition,
+  renderActiveRoomHighlights,
   renderFurnitureItem,
   renderGlassTileSegment,
   renderRoomLabels,
   renderStudioFloor,
   renderStudioPet,
 } from './room-renderer.js';
+import { BACKDROP_BOUNDS, getStudioBackdropImage } from './studio-backdrop.js';
 import { renderCharacterOverlay, renderChibiCharacter } from './chibi-renderer.js';
+import {
+  clearAnticOnLiveBind,
+  createIdleAntic,
+  pickRandomSlacking,
+  resolveAnticRenderState,
+  selectWhipSupervisor,
+  startBonkAntic,
+  startCaughtAntic,
+  startCoaxAntic,
+  startNoodleDanceAntic,
+  startRallyAntic,
+  type ActorLoungeRenderState,
+  type LoungeActionKind,
+  type LoungeAnticPhase,
+  type LoungeAnticState,
+  type SlackingKind,
+} from './lounge-antics.js';
+import { renderWhipSupervisionEffect } from './lounge-effects.js';
 import {
   createWeatherParticles,
   getAtmosphereOverlay,
@@ -58,6 +79,29 @@ interface ActorRuntime {
   screenY: number;
   facingLeft: boolean;
   nextWanderAt: number;
+  antic: LoungeAnticState;
+  nextSlackAt: number;
+}
+
+export interface IdleActorSelection {
+  key: string;
+  rosterId: string;
+  name: string;
+  crosspetId?: CrossPetCharacterId;
+  phase: LoungeAnticPhase;
+  bubbleText: string;
+  supervisorPreviewName: string | null;
+  heartTip: boolean;
+}
+
+export interface AnticTriggerEvent {
+  kind: 'catch' | LoungeActionKind;
+  actorName: string;
+  partnerName?: string;
+  targetCrosspetId?: CrossPetCharacterId;
+  supervisorCrosspetId?: CrossPetCharacterId;
+  slackingKind?: SlackingKind;
+  message: string;
 }
 
 interface StudioCanvasProps {
@@ -65,6 +109,9 @@ interface StudioCanvasProps {
   selected: SelectedEntity | null;
   onSelect: (sel: SelectedEntity | null) => void;
   resetCameraSeq: number;
+  anticCommand?: { seq: number; kind: LoungeActionKind; targetKey?: string } | null;
+  onIdleSelect?: (info: IdleActorSelection | null) => void;
+  onAnticTriggered?: (event: AnticTriggerEvent) => void;
 }
 
 const DEPT_TO_CROSSPET: Record<DepartmentId, CrossPetCharacterId> = {
@@ -173,11 +220,17 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
   selected,
   onSelect,
   resetCameraSeq,
+  anticCommand,
+  onIdleSelect,
+  onAnticTriggered,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const snapshotRef = useRef(snapshot);
   const selectedRef = useRef(selected);
+  const onIdleSelectRef = useRef(onIdleSelect);
+  const onAnticTriggeredRef = useRef(onAnticTriggered);
   const actorsRef = useRef<Map<string, ActorRuntime>>(new Map());
+  const hoveredKeyRef = useRef<string | null>(null);
   const cameraRef = useRef({ x: -120, y: -330, zoom: 0.78 });
   const hasFittedInitialRef = useRef(false);
   const resizeFnRef = useRef<(() => void) | null>(null);
@@ -204,6 +257,8 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
 
   snapshotRef.current = snapshot;
   selectedRef.current = selected;
+  onIdleSelectRef.current = onIdleSelect;
+  onAnticTriggeredRef.current = onAnticTriggered;
 
   // Auto-fit camera to viewport whenever explicitly reset
   useEffect(() => {
@@ -307,6 +362,8 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           screenY: scr.y,
           facingLeft: false,
           nextWanderAt: Date.now() + 3500 + idx * 1100,
+          antic: createIdleAntic(),
+          nextSlackAt: Date.now() + 2600 + idx * 3200,
         });
       } else {
         const mustRepathRoom =
@@ -321,6 +378,9 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         existing.isDemo = snapshot.isDemo;
         existing.parentId = boundAgent?.parentId ?? null;
         existing.stepProgress = boundAgent?.stepProgress ?? null;
+        if (!wantLounge) {
+          clearAnticOnLiveBind(map, key);
+        }
 
         if (mustRepathRoom) {
           const seat = pickSeatForActor(dept, wantLounge, usedSeats, usedCoords, idx);
@@ -373,6 +433,8 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           screenY: scr.y,
           facingLeft: false,
           nextWanderAt: Date.now() + 999999,
+          antic: createIdleAntic(),
+          nextSlackAt: Date.now() + 999999,
         });
       } else {
         const deptChanged = existing.department !== ag.department;
@@ -400,10 +462,181 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
 
     for (const k of map.keys()) {
       if (!nextKeys.has(k)) {
+        clearAnticOnLiveBind(map, k);
         map.delete(k);
       }
     }
   }, [snapshot]);
+
+  // Execute boss-triggered lounge interactions (bonk, whip supervision, coax, noodle dance, megaphone rally)
+  useEffect(() => {
+    if (!anticCommand || anticCommand.seq <= 0) return;
+    const actors = actorsRef.current;
+    const now = Date.now();
+    const idleActors = Array.from(actors.values()).filter((a) => a.wantLounge && a.rosterId);
+    if (idleActors.length === 0) {
+      onAnticTriggeredRef.current?.({
+        kind: anticCommand.kind,
+        actorName: '工作室',
+        message: '当前全员都在专注执行真实任务，休息区暂无摸鱼员工~',
+      });
+      return;
+    }
+
+    if (anticCommand.kind === 'rally') {
+      let caughtSlackerCount = 0;
+      for (const a of idleActors) {
+        const wasSlacking = a.antic.phase === 'slacking';
+        if (wasSlacking) caughtSlackerCount += 1;
+        clearAnticOnLiveBind(actors, a.key);
+        a.antic = startRallyAntic(now, wasSlacking);
+        a.nextSlackAt = now + 18000 + Math.random() * 12000;
+      }
+      studioAudio.playTone('megaphone');
+      onAnticTriggeredRef.current?.({
+        kind: 'rally',
+        actorName: `${idleActors.length} 位休息区员工`,
+        targetCrosspetId: 'deepseek',
+        message:
+          caughtSlackerCount > 0
+            ? `📢 大喇叭点名！当场惊醒 ${caughtSlackerCount} 位摸鱼小可爱`
+            : `📢 休息区全员点名集合！${idleActors.length} 位员工立刻立正报到`,
+      });
+      return;
+    }
+
+    const target =
+      (anticCommand.targetKey ? actors.get(anticCommand.targetKey) : undefined) ?? idleActors[0];
+    if (!target || !target.wantLounge) return;
+
+    clearAnticOnLiveBind(actors, target.key);
+    target.path = [];
+
+    if (anticCommand.kind === 'bonk') {
+      target.antic = startBonkAntic(now, target.name);
+      target.nextSlackAt = now + 18000;
+      studioAudio.playTone('bonk');
+      onAnticTriggeredRef.current?.({
+        kind: 'bonk',
+        actorName: target.name,
+        targetCrosspetId: target.appearance.crosspetId,
+        message: `🪵 轻敲了一下 ${target.name}：「收到，马上专注待命！」`,
+      });
+    } else if (anticCommand.kind === 'coax') {
+      target.antic = startCoaxAntic(now, target.name);
+      target.nextSlackAt = now + 18000;
+      studioAudio.playTone('coax');
+      onAnticTriggeredRef.current?.({
+        kind: 'coax',
+        actorName: target.name,
+        targetCrosspetId: target.appearance.crosspetId,
+        message: `🫧 摸头安抚了 ${target.name}：「干劲恢复 100%~」`,
+      });
+    } else if (anticCommand.kind === 'noodle_dance') {
+      target.antic = startNoodleDanceAntic(now, target.appearance.crosspetId);
+      target.nextSlackAt = now + 22000;
+      studioAudio.playTone('notify');
+      onAnticTriggeredRef.current?.({
+        kind: 'noodle_dance',
+        actorName: target.name,
+        targetCrosspetId: target.appearance.crosspetId,
+        slackingKind: 'noodle_dance',
+        message: `🍜 给 ${target.name} 套上了泡面桶：休息区摇摆舞开跳！`,
+      });
+    } else if (anticCommand.kind === 'whip') {
+      const supChoice = selectWhipSupervisor(
+        target.key,
+        target.appearance.crosspetId,
+        idleActors.map((a) => ({
+          key: a.key,
+          name: a.name,
+          crosspetId: a.appearance.crosspetId,
+        })),
+      );
+      const sup = supChoice ? actors.get(supChoice.key) : undefined;
+      if (!sup || !supChoice) {
+        target.antic = startBonkAntic(now, target.name);
+        studioAudio.playTone('bonk');
+        onAnticTriggeredRef.current?.({
+          kind: 'bonk',
+          actorName: target.name,
+          targetCrosspetId: target.appearance.crosspetId,
+          message: `其他员工都在真实干活，改为老板亲自敲打 ${target.name}！`,
+        });
+        return;
+      }
+
+      clearAnticOnLiveBind(actors, sup.key);
+      const baseTx = Math.round(target.tx);
+      const baseTy = Math.round(target.ty);
+      const adjOffsets = [
+        { dx: 1, dy: 0 },
+        { dx: -1, dy: 0 },
+        { dx: 0, dy: 1 },
+        { dx: 0, dy: -1 },
+      ];
+      let dest: { tx: number; ty: number } | null = null;
+      for (const off of adjOffsets) {
+        const cx = baseTx + off.dx;
+        const cy = baseTy + off.dy;
+        if (isTileWalkable(cx, cy, BLOCKED_SET)) {
+          const p = findPath({ tx: sup.tx, ty: sup.ty }, { tx: cx, ty: cy }, BLOCKED_SET);
+          if (p.length > 0 || (Math.round(sup.tx) === cx && Math.round(sup.ty) === cy)) {
+            dest = { tx: cx, ty: cy };
+            sup.targetTx = cx;
+            sup.targetTy = cy;
+            sup.path = p;
+            break;
+          }
+        }
+      }
+      if (!dest) {
+        const near = findNearestWalkable(baseTx + 1, baseTy, BLOCKED_SET);
+        if (near) {
+          sup.targetTx = near.tx;
+          sup.targetTy = near.ty;
+          sup.path = findPath({ tx: sup.tx, ty: sup.ty }, near, BLOCKED_SET);
+        }
+      }
+
+      const whipBubble = supChoice.heartTip
+        ? `💗 ${sup.name} 反向督工：${target.name} 快写代码！`
+        : `⚡ ${sup.name} 监工鞭策中：${target.name} 快干活！`;
+      const targetBubble = supChoice.heartTip
+        ? `💦 呜呜！被 ${sup.name} 拿小皮鞭反超督工了…`
+        : `💦 呜哇！被 ${sup.name} 按在电脑前赶工！`;
+
+      sup.antic = {
+        phase: 'supervising',
+        startedAt: now,
+        expiresAt: now + 8200,
+        bubbleText: whipBubble,
+        partnerKey: target.key,
+        heartTip: supChoice.heartTip,
+      };
+      target.antic = {
+        phase: 'whipped',
+        startedAt: now,
+        expiresAt: now + 8200,
+        bubbleText: targetBubble,
+        partnerKey: sup.key,
+        heartTip: supChoice.heartTip,
+      };
+      sup.nextSlackAt = now + 20000;
+      target.nextSlackAt = now + 20000;
+      studioAudio.playTone('whip');
+      onAnticTriggeredRef.current?.({
+        kind: 'whip',
+        actorName: target.name,
+        partnerName: sup.name,
+        targetCrosspetId: target.appearance.crosspetId,
+        supervisorCrosspetId: sup.appearance.crosspetId,
+        message: supChoice.heartTip
+          ? `💗 名场面触发！${sup.name} 小跑赶来反鞭策 ${target.name}！`
+          : `💘 名场面触发！${sup.name} 小跑赶来现场鞭策 ${target.name}！`,
+      });
+    }
+  }, [anticCommand?.seq]);
 
   // Main render & local movement loop (100% local, zero model tokens)
   useEffect(() => {
@@ -462,12 +695,44 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, viewW, viewH);
 
-      // Update local actor movement (strict cardinal A* pathing + non-overlapping discrete lounge strolls)
+      // Update local actor movement, autonomous slacking & timed antic expiry (100% local, zero tokens)
       const clockNow = Date.now();
       const loungeSeats = SEAT_ANCHORS.filter((s) => s.roomId === 'lounge');
+      let activeSlackerCount = 0;
+      for (const a of actorsRef.current.values()) {
+        if (a.wantLounge && a.antic.phase === 'slacking') {
+          activeSlackerCount += 1;
+        }
+      }
+
       for (const actor of actorsRef.current.values()) {
+        if (!actor.wantLounge && actor.antic.phase !== 'none') {
+          clearAnticOnLiveBind(actorsRef.current, actor.key);
+        } else if (actor.antic.phase !== 'none' && clockNow > actor.antic.expiresAt) {
+          clearAnticOnLiveBind(actorsRef.current, actor.key);
+          actor.nextSlackAt = clockNow + 14000 + Math.random() * 14000;
+        }
+
+        // Autonomous lounge slacking (strictly idle actors, max 3 concurrent slackers)
         if (
           actor.wantLounge &&
+          actor.antic.phase === 'none' &&
+          actor.path.length === 0 &&
+          !snap.settings.reducedMotion &&
+          clockNow > actor.nextSlackAt
+        ) {
+          if (activeSlackerCount < 3) {
+            actor.antic = pickRandomSlacking(clockNow, actor.appearance.crosspetId);
+            activeSlackerCount += 1;
+            actor.nextSlackAt = actor.antic.expiresAt + 12000 + Math.random() * 12000;
+          } else {
+            actor.nextSlackAt = clockNow + 6000 + Math.random() * 6000;
+          }
+        }
+
+        if (
+          actor.wantLounge &&
+          actor.antic.phase === 'none' &&
           actor.path.length === 0 &&
           !snap.settings.reducedMotion &&
           clockNow > actor.nextWanderAt
@@ -503,7 +768,11 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           const dx = next.tx - actor.tx;
           const dy = next.ty - actor.ty;
           const dist = Math.hypot(dx, dy);
-          const speed = snap.settings.reducedMotion ? 16 : 3.2;
+          const speed = snap.settings.reducedMotion
+            ? 16
+            : actor.antic.phase === 'supervising'
+              ? 4.8
+              : 3.2;
           if (dist <= speed * dt) {
             actor.tx = next.tx;
             actor.ty = next.ty;
@@ -515,6 +784,12 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         } else if (!actor.wantLounge) {
           // Gently orient seated workers toward their workstation monitor
           actor.facingLeft = false;
+        } else if (actor.antic.phase === 'supervising' && actor.antic.partnerKey) {
+          const partner = actorsRef.current.get(actor.antic.partnerKey);
+          if (partner) {
+            actor.facingLeft = partner.screenX < actor.screenX;
+            partner.facingLeft = actor.screenX < partner.screenX;
+          }
         }
 
         const scr = tileToScreen(actor.tx, actor.ty);
@@ -536,18 +811,34 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         if (ag.isLive) busyRooms.add(ag.department);
       }
 
-      // Pass 1: Floor planks, woven rugs, back walls & floor-level department plaques
-      renderStudioFloor(
-        ctx,
-        snap.settings.officeTheme,
-        snap.settings.dayNightMode,
-        snap.settings.showDecorProps,
-        busyRooms,
-        nowMs,
-      );
+      const useIllustrated = snap.settings.backdropStyle !== 'procedural';
+      const backdropImg = useIllustrated ? getStudioBackdropImage(snap.settings.officeTheme) : null;
+
+      // Pass 1: Illustrated Nano Banana backdrop OR procedural wood floor/walls + active highlights + floor plaques
+      if (backdropImg) {
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(
+          backdropImg,
+          BACKDROP_BOUNDS.x,
+          BACKDROP_BOUNDS.y,
+          BACKDROP_BOUNDS.width,
+          BACKDROP_BOUNDS.height,
+        );
+        renderActiveRoomHighlights(ctx, busyRooms);
+      } else {
+        renderStudioFloor(
+          ctx,
+          snap.settings.officeTheme,
+          snap.settings.dayNightMode,
+          snap.settings.showDecorProps,
+          busyRooms,
+          nowMs,
+        );
+      }
       renderRoomLabels(ctx, busyRooms);
 
-      // Pass 2: Depth-sorted 1-tile glass partitions, furniture, actor bodies & patrolling studio pet
+      // Pass 2: Depth-sorted glass partitions & furniture (procedural fallback only), actor bodies & patrolling pet
       type Renderable =
         | { kind: 'furn'; depth: number; item: (typeof FURNITURE)[number] }
         | { kind: 'glass'; depth: number; seg: (typeof GLASS_SEGMENTS)[number] }
@@ -555,12 +846,14 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         | { kind: 'pet'; depth: number; petPos: { tx: number; ty: number } };
 
       const queue: Renderable[] = [];
-      for (const f of FURNITURE) {
-        queue.push({ kind: 'furn', depth: f.tx + f.ty + 1.0, item: f });
-      }
-      if (snap.settings.showDecorProps) {
-        for (const seg of GLASS_SEGMENTS) {
-          queue.push({ kind: 'glass', depth: seg.depth, seg });
+      if (!backdropImg) {
+        for (const f of FURNITURE) {
+          queue.push({ kind: 'furn', depth: f.tx + f.ty + 1.0, item: f });
+        }
+        if (snap.settings.showDecorProps) {
+          for (const seg of GLASS_SEGMENTS) {
+            queue.push({ kind: 'glass', depth: seg.depth, seg });
+          }
         }
       }
       const sortedActors: ActorRuntime[] = Array.from(actorsRef.current.values()).sort(
@@ -574,6 +867,27 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         queue.push({ kind: 'pet', depth: petPos.tx + petPos.ty + 1.04, petPos });
       }
       queue.sort((a, b) => a.depth - b.depth);
+
+      const getActorAnticRender = (a: ActorRuntime): ActorLoungeRenderState | null => {
+        if (!a.wantLounge || a.antic.phase === 'none') return null;
+        let partnerPos: { x: number; y: number } | null = null;
+        if (a.antic.phase === 'supervising' && a.antic.partnerKey && a.path.length === 0) {
+          const target = actorsRef.current.get(a.antic.partnerKey);
+          if (target) partnerPos = { x: target.screenX, y: target.screenY };
+        } else if (a.antic.phase === 'whipped' && a.antic.partnerKey) {
+          const sup = actorsRef.current.get(a.antic.partnerKey);
+          if (sup && sup.path.length === 0) {
+            partnerPos = { x: sup.screenX, y: sup.screenY };
+          }
+        }
+        return resolveAnticRenderState(
+          a.antic,
+          clockNow,
+          a.appearance.crosspetId ?? 'doubao',
+          hoveredKeyRef.current === a.key,
+          partnerPos,
+        );
+      };
 
       const sel = selectedRef.current;
       for (const node of queue) {
@@ -614,11 +928,12 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
             isDemo: a.isDemo,
             phaseOffsetMs: a.phaseOffsetMs,
             skipOverlay: true,
+            loungeAntic: getActorAnticRender(a),
           });
         }
       }
 
-      // Pass 3: Post-depth overlay — collaboration arcs, overhead status badges & de-overlapped nameplates
+      // Pass 3: Post-depth overlay — collaboration arcs, whip supervision scene, overhead badges & nameplates
       const actorByAgentId = new Map<string, ActorRuntime>();
       for (const a of sortedActors) {
         if (a.agentId) actorByAgentId.set(a.agentId, a);
@@ -644,6 +959,24 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         }
       }
       ctx.restore();
+
+      for (const sup of sortedActors) {
+        if (sup.wantLounge && sup.antic.phase === 'supervising' && sup.path.length === 0 && sup.antic.partnerKey) {
+          const target = actorsRef.current.get(sup.antic.partnerKey);
+          if (target && target.wantLounge && target.antic.phase === 'whipped') {
+            renderWhipSupervisionEffect(
+              ctx,
+              sup.screenX,
+              sup.screenY,
+              target.screenX,
+              target.screenY,
+              clockNow - sup.antic.startedAt,
+              Boolean(sup.antic.heartTip),
+              snap.settings.reducedMotion,
+            );
+          }
+        }
+      }
 
       const placedLabels: Array<{ x: number; y: number }> = [];
       for (const a of sortedActors) {
@@ -681,6 +1014,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           isDemo: a.isDemo,
           phaseOffsetMs: a.phaseOffsetMs,
           labelOffsetY,
+          loungeAntic: getActorAnticRender(a),
         });
       }
 
@@ -709,6 +1043,30 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     };
   }, []);
 
+  const hitTestActorAtClientPos = (clientX: number, clientY: number): ActorRuntime | null => {
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    const cam = cameraRef.current;
+    const worldX = (clientX - rect.left - rect.width / 2 - cam.x) / cam.zoom;
+    const worldY = (clientY - rect.top - rect.height / 2 - cam.y) / cam.zoom;
+
+    const frontToBack = Array.from(actorsRef.current.values()).sort(
+      (a, b) => b.tx + b.ty - (a.tx + a.ty),
+    );
+    for (const actor of frontToBack) {
+      if (
+        worldX >= actor.screenX - 30 &&
+        worldX <= actor.screenX + 30 &&
+        worldY >= actor.screenY - 64 &&
+        worldY <= actor.screenY + 34
+      ) {
+        return actor;
+      }
+    }
+    return null;
+  };
+
   // Pointer pan / cursor-centered zoom / reverse-depth bbox hit-testing
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     e.currentTarget.setPointerCapture?.(e.pointerId);
@@ -724,14 +1082,20 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!dragRef.current.active || dragRef.current.pointerId !== e.pointerId) return;
-    const dx = e.clientX - dragRef.current.startX;
-    const dy = e.clientY - dragRef.current.startY;
-    if (Math.hypot(dx, dy) > 4) {
-      dragRef.current.moved = true;
-      cameraRef.current.x = dragRef.current.camX + dx;
-      cameraRef.current.y = dragRef.current.camY + dy;
+    if (dragRef.current.active && dragRef.current.pointerId === e.pointerId) {
+      const dx = e.clientX - dragRef.current.startX;
+      const dy = e.clientY - dragRef.current.startY;
+      if (Math.hypot(dx, dy) > 4) {
+        dragRef.current.moved = true;
+        cameraRef.current.x = dragRef.current.camX + dx;
+        cameraRef.current.y = dragRef.current.camY + dy;
+      }
+      return;
     }
+
+    const hovered = hitTestActorAtClientPos(e.clientX, e.clientY);
+    hoveredKeyRef.current = hovered?.key ?? null;
+    e.currentTarget.style.cursor = hovered ? 'pointer' : 'grab';
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -741,34 +1105,54 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     dragRef.current.pointerId = null;
     if (wasMoved) return;
 
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const cam = cameraRef.current;
-    const worldX = (e.clientX - rect.left - rect.width / 2 - cam.x) / cam.zoom;
-    const worldY = (e.clientY - rect.top - rect.height / 2 - cam.y) / cam.zoom;
+    const hit = hitTestActorAtClientPos(e.clientX, e.clientY);
 
-    // Hit-test in reverse depth order (front-most sprite wins) across full sprite + nameplate bounds
-    const frontToBack = Array.from(actorsRef.current.values()).sort(
-      (a, b) => b.tx + b.ty - (a.tx + a.ty),
-    );
-    let hit: ActorRuntime | null = null;
-    for (const actor of frontToBack) {
-      if (
-        worldX >= actor.screenX - 30 &&
-        worldX <= actor.screenX + 30 &&
-        worldY >= actor.screenY - 64 &&
-        worldY <= actor.screenY + 34
-      ) {
-        hit = actor;
-        break;
+    if (hit && hit.wantLounge && hit.rosterId) {
+      const now = Date.now();
+      const wasSlacking = hit.antic.phase === 'slacking';
+      const caughtKind = hit.antic.slackingKind;
+      if (wasSlacking) {
+        hit.antic = startCaughtAntic(now, hit.name, true);
+        hit.path = [];
+        hit.nextSlackAt = now + 16000;
+        studioAudio.playTone('alert');
+        onAnticTriggeredRef.current?.({
+          kind: 'catch',
+          actorName: hit.name,
+          targetCrosspetId: hit.appearance.crosspetId,
+          slackingKind: caughtKind,
+          message: `🕵️ 抓包！发现 ${hit.name} 正在休息区摸鱼，选择要怎么处置 ta！`,
+        });
+      } else {
+        studioAudio.playTone('click');
       }
-    }
 
-    if (hit) {
+      const idleCandidates = Array.from(actorsRef.current.values())
+        .filter((a) => a.wantLounge && a.rosterId)
+        .map((a) => ({
+          key: a.key,
+          name: a.name,
+          crosspetId: a.appearance.crosspetId,
+        }));
+      const supPreview = selectWhipSupervisor(hit.key, hit.appearance.crosspetId, idleCandidates);
+
+      onSelect(null);
+      onIdleSelectRef.current?.({
+        key: hit.key,
+        rosterId: hit.rosterId,
+        name: hit.name,
+        crosspetId: hit.appearance.crosspetId,
+        phase: hit.antic.phase,
+        bubbleText: hit.antic.bubbleText,
+        supervisorPreviewName: supPreview?.name ?? null,
+        heartTip: Boolean(supPreview?.heartTip),
+      });
+    } else if (hit) {
       studioAudio.playTone('click');
+      onIdleSelectRef.current?.(null);
       onSelect({ rosterId: hit.rosterId, agentId: hit.agentId });
     } else {
+      onIdleSelectRef.current?.(null);
       onSelect(null);
     }
   };
@@ -800,6 +1184,9 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
       onPointerCancel={() => {
         dragRef.current.active = false;
         dragRef.current.pointerId = null;
+      }}
+      onPointerLeave={() => {
+        hoveredKeyRef.current = null;
       }}
       onWheel={handleWheel}
     />

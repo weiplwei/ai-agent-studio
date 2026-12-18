@@ -8,6 +8,7 @@ interface BottomDockProps {
   isDemo: boolean;
   onOpenModal: (m: ActiveModal) => void;
   onResetCamera: () => void;
+  onMegaphoneRally?: () => void;
   onTriggerDemo?: (kind: 'approval' | 'error' | 'celebration') => void;
 }
 
@@ -17,6 +18,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   isDemo,
   onOpenModal,
   onResetCamera,
+  onMegaphoneRally,
   onTriggerDemo,
 }) => {
   return (
@@ -56,6 +58,12 @@ export const BottomDock: React.FC<BottomDockProps> = ({
       <button type="button" className="cozy-btn" onClick={onResetCamera}>
         🎯 居中视角
       </button>
+
+      {onMegaphoneRally && (
+        <button type="button" className="cozy-btn" onClick={onMegaphoneRally}>
+          📢 抓摸鱼点名
+        </button>
+      )}
 
       {isDemo && onTriggerDemo && (
         <>

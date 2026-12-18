@@ -17,16 +17,19 @@ import {
   getOutfitsForCrossPet,
 } from '../studio/crosspet-sprites.js';
 import type { SelectedEntity } from '../studio/StudioCanvas.js';
+import type { LoungeActionKind, LoungeAnticStats } from '../studio/lounge-antics.js';
 
 interface EmployeeDrawerProps {
   selected: SelectedEntity;
   snapshot: StudioSnapshot;
+  loungeStats?: LoungeAnticStats;
   onClose: () => void;
   onSelectAgent: (agentId: string) => void;
   onCustomizeRoster: (
     id: string,
     patch: Partial<Pick<RosterEmployee, 'name' | 'department' | 'personalityTag' | 'appearance'>>,
   ) => Promise<void>;
+  onLoungeAction?: (kind: LoungeActionKind, rosterId: string) => void;
 }
 
 function formatDuration(ms: number): string {
@@ -40,9 +43,11 @@ function formatDuration(ms: number): string {
 export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
   selected,
   snapshot,
+  loungeStats,
   onClose,
   onSelectAgent,
   onCustomizeRoster,
+  onLoungeAction,
 }) => {
   const roster = selected.rosterId ? snapshot.roster.find((r) => r.id === selected.rosterId) : undefined;
   const agent: AgentInstance | undefined = selected.agentId
@@ -156,6 +161,43 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
               <p style={{ margin: 0, fontSize: 12, color: 'var(--ink-muted)' }}>
                 {roster.name} 是工作室常驻 Q版员工。当前没有真实的 Antigravity 会话或 Subagent 绑定到该工位，因此它在休息区自由放松（零模型 Token 消耗）。
               </p>
+              {onLoungeAction && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 10 }}>
+                  <button
+                    type="button"
+                    className="cozy-btn"
+                    onClick={() => onLoungeAction('bonk', roster.id)}
+                  >
+                    🪵 敲打督促
+                  </button>
+                  <button
+                    type="button"
+                    className="cozy-btn coral"
+                    onClick={() => onLoungeAction('whip', roster.id)}
+                  >
+                    💘 派上司鞭策
+                  </button>
+                  <button
+                    type="button"
+                    className="cozy-btn"
+                    onClick={() => onLoungeAction('noodle_dance', roster.id)}
+                  >
+                    🍜 泡面舞
+                  </button>
+                  <button
+                    type="button"
+                    className="cozy-btn"
+                    onClick={() => onLoungeAction('coax', roster.id)}
+                  >
+                    🫧 摸头安抚
+                  </button>
+                </div>
+              )}
+              {loungeStats && (
+                <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 8 }}>
+                  休息区娱乐统计（纯本地）：抓包 {loungeStats.caughtCount} 次 · 敲打 {loungeStats.bonkCount} 次 · 鞭策 {loungeStats.whipCount} 次 · 安抚 {loungeStats.coaxCount} 次
+                </div>
+              )}
             </div>
           )}
 

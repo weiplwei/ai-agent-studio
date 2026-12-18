@@ -1,4 +1,8 @@
-﻿$ErrorActionPreference = "Stop"
+﻿param(
+  [switch]$SkipBuild
+)
+
+$ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
 $root = Split-Path -Parent $PSScriptRoot
@@ -6,8 +10,9 @@ $distPlugin = Join-Path $root "dist-plugin"
 $destRoot = Join-Path $env:USERPROFILE ".gemini\config\plugins"
 $destPlugin = Join-Path $destRoot "antigravity-studio"
 
-if (-not (Test-Path (Join-Path $distPlugin "dist\mcp-server.mjs")) -or -not (Test-Path (Join-Path $distPlugin "sidecars\studio\main.mjs"))) {
-  Write-Host "Self-contained plugin bundle missing; building and packaging first..." -ForegroundColor Yellow
+$bundleReady = (Test-Path (Join-Path $distPlugin "dist\mcp-server.mjs")) -and (Test-Path (Join-Path $distPlugin "sidecars\studio\main.mjs"))
+if (-not ($SkipBuild -and $bundleReady)) {
+  Write-Host "Building and packaging self-contained plugin bundle..." -ForegroundColor Yellow
   Push-Location $root
   try {
     npm run build

@@ -11,6 +11,11 @@ import type { ConversationApiAdapter } from '../adapters/conversation-api-adapte
 import type { DemoAdapter } from '../adapters/demo-adapter.js';
 import { normalizeHookPayload } from '../adapters/hook-adapter.js';
 import { inspectGitWorkspace } from '../adapters/git-adapter.js';
+import {
+  listLoungeStickers,
+  matchLoungeSticker,
+  resolveSafeLoungeStickerPath,
+} from '../adapters/lounge-stickers.js';
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -19,6 +24,9 @@ const MIME_TYPES: Record<string, string> = {
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
   '.webp': 'image/webp',
   '.ico': 'image/x-icon',
 };
@@ -430,6 +438,61 @@ export async function startStudioHttpWsServer(opts: {
         return;
       }
 
+      // Local optional meme/sticker theater (read-only from user Pictures folder)
+      if (pathname === '/api/lounge-stickers' && method === 'GET') {
+        const result = listLoungeStickers(engine.getSettings().loungeStickerDir);
+        sendJson(res, 200, { ok: true, ...result });
+        return;
+      }
+
+      if (pathname === '/api/lounge-stickers/match' && method === 'GET') {
+        const stickerDir = engine.getSettings().loungeStickerDir;
+        const listing = listLoungeStickers(stickerDir);
+        const match = matchLoungeSticker(
+          {
+            action: url.searchParams.get('action') || '',
+            target: url.searchParams.get('target') || undefined,
+            supervisor: url.searchParams.get('supervisor') || undefined,
+            slackingKind: url.searchParams.get('slackingKind') || undefined,
+          },
+          stickerDir,
+        );
+        sendJson(res, 200, {
+          ok: true,
+          dirExists: listing.exists,
+          totalFiles: listing.files.length,
+          matched: match
+            ? {
+                name: match.name,
+                isAnimated: match.isAnimated,
+                url: `/api/lounge-stickers/file?name=${encodeURIComponent(match.name)}`,
+              }
+            : null,
+        });
+        return;
+      }
+
+      if (pathname === '/api/lounge-stickers/file' && method === 'GET') {
+        const fileName = url.searchParams.get('name') || '';
+        const resolved = resolveSafeLoungeStickerPath(fileName, engine.getSettings().loungeStickerDir);
+        if (!resolved) {
+          sendJson(res, 404, { ok: false, error: 'Sticker not found' });
+          return;
+        }
+        res.writeHead(200, {
+          'Content-Type': resolved.mimeType,
+          'Content-Length': String(resolved.size),
+          'Cache-Control': 'public, max-age=300',
+        });
+        const stream = fs.createReadStream(resolved.fullPath);
+        stream.on('error', () => {
+          if (!res.headersSent) res.writeHead(500);
+          res.end();
+        });
+        stream.pipe(res);
+        return;
+      }
+
       // Export sanitized data
       if (pathname === '/api/export' && method === 'GET') {
         const data = engine.exportSanitizedData();
@@ -452,7 +515,7 @@ export async function startStudioHttpWsServer(opts: {
             const headers: Record<string, string> = {
               'Content-Type': MIME_TYPES[ext] ?? 'application/octet-stream',
             };
-            if (safePath.startsWith('sprites/')) {
+            if (safePath.startsWith('sprites/') || safePath.startsWith('studio-bg/')) {
               headers['Cache-Control'] = 'public, max-age=86400';
             }
             res.writeHead(200, headers);
