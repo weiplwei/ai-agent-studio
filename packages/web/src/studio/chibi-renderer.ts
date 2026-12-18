@@ -1,5 +1,10 @@
 import type { AgentWorkState, AvatarAppearance, AvatarStyle } from '@studio/shared';
-import { getCrossPetImage, resolveCrossPetPose, resolveSafePoseForCharacter } from './crosspet-sprites.js';
+import {
+  getCrossPetImage,
+  resolveCrossPetPose,
+  resolveSafePoseForCharacter,
+  type CrossPetPose,
+} from './crosspet-sprites.js';
 import type { ActorLoungeRenderState } from './lounge-antics.js';
 import {
   renderBonkStickEffect,
@@ -9,14 +14,38 @@ import {
   renderNoodleCupCostume,
 } from './lounge-effects.js';
 
+export interface ChibiClubMotion {
+  poseOverride: CrossPetPose;
+  offsetX: number;
+  offsetY: number;
+  tiltRad: number;
+  scaleX: number;
+  scaleY: number;
+  hideShadow?: boolean;
+  seatedClipY?: number;
+  spriteHeight?: number;
+}
+
+export interface ChibiGrabState {
+  active: boolean;
+  swingRad: number;
+  liftPx: number;
+  dizzy: boolean;
+  bubbleText: string;
+}
+
 export interface ChibiDrawParams {
   x: number;
   y: number;
   name: string;
   appearance: AvatarAppearance;
   avatarStyle?: AvatarStyle;
+  spriteHeight?: number;
   facingLeft?: boolean;
   isTopExecutive?: boolean;
+  isStandbyDim?: boolean;
+  duelBadge?: string | null;
+  clubMotion?: ChibiClubMotion | null;
   stepProgress?: { completed: number; total: number } | null;
   workState: AgentWorkState;
   isLiveBound: boolean;
@@ -28,6 +57,7 @@ export interface ChibiDrawParams {
   phaseOffsetMs?: number;
   skipOverlay?: boolean;
   loungeAntic?: ActorLoungeRenderState | null;
+  grabState?: ChibiGrabState | null;
 }
 
 const CROSSPET_SPRITE_HEIGHT = 60;
@@ -48,6 +78,7 @@ export function renderChibiCharacter(ctx: CanvasRenderingContext2D, p: ChibiDraw
   } = p;
 
   const activeAntic = !isLiveBound && workState === 'idle' ? p.loungeAntic ?? null : null;
+  const grab = p.grabState?.active ? p.grabState : null;
 
   if (avatarStyle === 'crosspet') {
     const charId = appearance.crosspetId ?? 'doubao';
@@ -60,12 +91,16 @@ export function renderChibiCharacter(ctx: CanvasRenderingContext2D, p: ChibiDraw
       charId,
       p.phaseOffsetMs ?? 0,
     );
-    const pose = activeAntic
-      ? resolveSafePoseForCharacter(charId, activeAntic.poseOverride)
-      : basePose;
+    const pose = grab
+      ? resolveSafePoseForCharacter(charId, grab.dizzy ? 'dizzy' : 'float')
+      : activeAntic
+        ? resolveSafePoseForCharacter(charId, activeAntic.poseOverride)
+        : p.clubMotion
+          ? resolveSafePoseForCharacter(charId, p.clubMotion.poseOverride)
+          : basePose;
     const sprite = getCrossPetImage(charId, pose);
     if (sprite) {
-      renderCrossPetSprite(ctx, p, sprite, facingLeft, activeAntic);
+      renderCrossPetSprite(ctx, p, sprite, facingLeft, grab ? null : activeAntic);
       return;
     }
   }
@@ -78,7 +113,7 @@ export function renderChibiCharacter(ctx: CanvasRenderingContext2D, p: ChibiDraw
         ? Math.sin(nowMs * 0.02) * 1.2
         : Math.sin(nowMs * 0.004) * 1;
 
-  const cy = y + bounce;
+  const cy = y + bounce - (grab?.liftPx ?? 0);
 
   ctx.save();
 
@@ -313,36 +348,48 @@ export function renderCharacterOverlay(
   } = p;
 
   const activeAntic = !isLiveBound && workState === 'idle' ? p.loungeAntic ?? null : null;
+  const grab = p.grabState?.active ? p.grabState : null;
+  const club = !grab ? p.clubMotion ?? null : null;
+  const spriteH = club?.spriteHeight ?? p.spriteHeight ?? CROSSPET_SPRITE_HEIGHT;
   const isCrossPet = avatarStyle === 'crosspet' && Boolean(getCrossPetImage(p.appearance.crosspetId ?? 'doubao', 'idle'));
   const bounce = reducedMotion
     ? 0
-    : isWalking
-      ? Math.abs(Math.sin(nowMs * 0.015)) * (isCrossPet ? -3.5 : -4.5)
-      : isCrossPet
-        ? Math.sin(nowMs * 0.004) * 1.1
-        : workState === 'coding' || workState === 'testing'
-          ? Math.sin(nowMs * 0.02) * 1.2
-          : Math.sin(nowMs * 0.004) * 1;
+    : club
+      ? club.offsetY
+      : isWalking
+        ? Math.abs(Math.sin(nowMs * 0.015)) * (isCrossPet ? -3.5 : -4.5)
+        : isCrossPet
+          ? Math.sin(nowMs * 0.004) * 1.1
+          : workState === 'coding' || workState === 'testing'
+            ? Math.sin(nowMs * 0.02) * 1.2
+            : Math.sin(nowMs * 0.004) * 1;
+  const cx = x + (club ? club.offsetX : 0);
 
   ctx.save();
   const isPassiveNap =
     isCrossPet &&
+    !grab &&
+    !club &&
+    !p.duelBadge &&
     !activeAntic &&
     !isLiveBound &&
     workState === 'idle' &&
     !reducedMotion &&
     Math.floor((nowMs + phaseOffsetMs) / 1600) % 12 === 11;
-  const isAnticNap = activeAntic?.phase === 'slacking' && activeAntic.slackingKind === 'nap' && !activeAntic.isHoverPeek;
+  const isAnticNap = !grab && activeAntic?.phase === 'slacking' && activeAntic.slackingKind === 'nap' && !activeAntic.isHoverPeek;
 
   if ((isPassiveNap || isAnticNap) && !reducedMotion) {
     const zFloat = ((nowMs + phaseOffsetMs) * 0.02) % 14;
     ctx.font = '700 10px sans-serif';
     ctx.fillStyle = 'rgba(92, 118, 141, 0.85)';
-    ctx.fillText('Zzz', x + 15, y - CROSSPET_SPRITE_HEIGHT + 12 - zFloat);
+    ctx.fillText('Zzz', cx + 15, y - spriteH + 12 - zFloat);
   }
 
-  const badgeY = isCrossPet ? y - CROSSPET_SPRITE_HEIGHT - 4 + bounce : y + bounce - 47;
-  if (activeAntic) {
+  const liftPx = grab?.liftPx ?? 0;
+  const badgeY = isCrossPet ? y - spriteH - 4 + bounce - liftPx : y + bounce - 47 - liftPx;
+  if (grab) {
+    renderComicBubble(ctx, cx, badgeY + 4, grab.bubbleText, grab.dizzy ? 'bonk' : 'alert');
+  } else if (activeAntic) {
     if (activeAntic.phase === 'bonked') {
       renderBonkStickEffect(ctx, x, y, activeAntic.elapsedMs, reducedMotion);
     } else if (activeAntic.phase === 'megaphone_rally') {
@@ -350,11 +397,23 @@ export function renderCharacterOverlay(
     } else if (activeAntic.phase === 'coaxed') {
       renderCoaxHearts(ctx, x, y, activeAntic.elapsedMs, reducedMotion);
     }
-    renderComicBubble(ctx, x, badgeY + 4, activeAntic.bubbleText, activeAntic.bubbleTone);
+    renderComicBubble(ctx, cx, badgeY + 4, activeAntic.bubbleText, activeAntic.bubbleTone);
+  } else if (p.duelBadge && !isLiveBound) {
+    renderDuelTag(ctx, cx, badgeY, p.duelBadge);
   } else {
-    renderOverheadBadge(ctx, x, badgeY, workState, isLiveBound, nowMs, reducedMotion, p.stepProgress);
+    renderOverheadBadge(ctx, cx, badgeY, workState, isLiveBound, nowMs, reducedMotion, p.stepProgress);
   }
-  renderNamePill(ctx, x, (isCrossPet ? y + 2 : y) + labelOffsetY, p.name, isLiveBound, isSelected, p.isTopExecutive, p.isDemo);
+  renderNamePill(
+    ctx,
+    x,
+    (isCrossPet ? y + 2 : y) + labelOffsetY,
+    p.name,
+    isLiveBound,
+    isSelected,
+    p.isTopExecutive,
+    p.isDemo,
+    Boolean(p.isStandbyDim),
+  );
   ctx.restore();
 }
 
@@ -366,14 +425,20 @@ function renderCrossPetSprite(
   activeAntic: ActorLoungeRenderState | null = null,
 ): void {
   const { x, y, workState, isLiveBound, isSelected, isWalking, nowMs, reducedMotion } = p;
+  const grab = p.grabState?.active ? p.grabState : null;
+  const club = !grab ? p.clubMotion ?? null : null;
+
   let bounce = reducedMotion
     ? 0
-    : isWalking
-      ? Math.abs(Math.sin(nowMs * 0.015)) * -3.5
-      : Math.sin(nowMs * 0.004) * 1.1;
-  let scaleX = 1;
-  let scaleY = 1;
-  let tiltRad = 0;
+    : club
+      ? club.offsetY
+      : isWalking
+        ? Math.abs(Math.sin(nowMs * 0.015)) * -3.5
+        : Math.sin(nowMs * 0.004) * 1.1;
+  let scaleX = club ? club.scaleX : 1;
+  let scaleY = club ? club.scaleY : 1;
+  let tiltRad = club ? club.tiltRad : 0;
+  const drawX = x + (club ? club.offsetX : 0);
 
   if (activeAntic && !reducedMotion) {
     if (activeAntic.phase === 'caught' && activeAntic.elapsedMs < 600) {
@@ -392,50 +457,73 @@ function renderCrossPetSprite(
     }
   }
 
-  const targetH = CROSSPET_SPRITE_HEIGHT;
+  const targetH = club?.spriteHeight ?? p.spriteHeight ?? CROSSPET_SPRITE_HEIGHT;
   const ratio = sprite.naturalWidth / Math.max(1, sprite.naturalHeight);
   const targetW = targetH * ratio;
+  const liftPx = grab?.liftPx ?? 0;
+  const shadowScale = Math.max(0.62, 1 - liftPx / 72);
 
   ctx.save();
 
-  // Floor rings
+  // Floor rings: soft glowing aura + crisp ring for real live workers
   if (p.isTopExecutive) {
     ctx.strokeStyle = '#E9A83B';
     ctx.lineWidth = 2.2;
     ctx.beginPath();
-    ctx.ellipse(x, y + 8, 22, 10, 0, 0, Math.PI * 2);
+    ctx.ellipse(drawX, y + 8, 22, 10, 0, 0, Math.PI * 2);
     ctx.stroke();
   }
   if (isSelected) {
     ctx.strokeStyle = '#E07A5F';
     ctx.lineWidth = 2.4;
     ctx.beginPath();
-    ctx.ellipse(x, y + 8, 20, 9.2, 0, 0, Math.PI * 2);
+    ctx.ellipse(drawX, y + 8, 20, 9.2, 0, 0, Math.PI * 2);
     ctx.stroke();
   }
   if (isLiveBound) {
-    ctx.strokeStyle = p.isDemo ? '#E9A83B' : '#4EA885';
-    ctx.lineWidth = 2;
+    ctx.fillStyle = p.isDemo ? 'rgba(233, 168, 59, 0.22)' : 'rgba(78, 168, 133, 0.24)';
     ctx.beginPath();
-    ctx.ellipse(x, y + 8, 17, 7.8, 0, 0, Math.PI * 2);
+    ctx.ellipse(drawX, y + 8, 23, 10.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = p.isDemo ? '#E9A83B' : '#4EA885';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.ellipse(drawX, y + 8, 17, 7.8, 0, 0, Math.PI * 2);
     ctx.stroke();
   }
 
-  // Dual-layer soft contact shadow on honey oak planks
-  ctx.fillStyle = 'rgba(61, 44, 33, 0.14)';
-  ctx.beginPath();
-  ctx.ellipse(x, y + 8, 15, 7, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = 'rgba(61, 44, 33, 0.22)';
-  ctx.beginPath();
-  ctx.ellipse(x, y + 8, 10, 4.5, 0, 0, Math.PI * 2);
-  ctx.fill();
+  // Dual-layer soft contact shadow (hidden when seated in chairs; shrinks gracefully when grabbed)
+  if (!club?.hideShadow) {
+    ctx.fillStyle = 'rgba(61, 44, 33, 0.14)';
+    ctx.beginPath();
+    ctx.ellipse(drawX, y + 8, 15 * shadowScale, 7 * shadowScale, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(61, 44, 33, 0.22)';
+    ctx.beginPath();
+    ctx.ellipse(drawX, y + 8, 10 * shadowScale, 4.5 * shadowScale, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
-  // Draw CrossPet WebP anchored at feet (y + 10)
+  // Draw CrossPet WebP anchored at feet (y + 10) minus liftPx, rotating around pinch point when grabbed
   ctx.save();
-  ctx.translate(x, y + 10 + bounce);
-  if (tiltRad !== 0) {
-    ctx.rotate(tiltRad);
+  if (club?.seatedClipY !== undefined) {
+    ctx.beginPath();
+    ctx.rect(drawX - targetW, y - targetH - 40, targetW * 2, club.seatedClipY - (y - targetH - 40));
+    ctx.clip();
+  }
+  if (p.isStandbyDim && !isLiveBound && !isSelected && !grab) {
+    ctx.globalAlpha = 0.9;
+  }
+  if (grab) {
+    ctx.translate(drawX, y + 10 - liftPx - targetH * 0.72);
+    ctx.rotate(grab.swingRad);
+    ctx.translate(0, targetH * 0.72);
+  } else {
+    ctx.translate(drawX, y + 10 + bounce);
+    if (tiltRad !== 0) {
+      ctx.rotate(tiltRad);
+    }
   }
   ctx.scale((facingLeft ? -1 : 1) * scaleX, scaleY);
   ctx.drawImage(sprite, -targetW / 2, -targetH, targetW, targetH);
@@ -478,6 +566,24 @@ function renderCrossPetSprite(
   ctx.restore();
 }
 
+function renderDuelTag(ctx: CanvasRenderingContext2D, x: number, y: number, text: string): void {
+  ctx.save();
+  ctx.font = '800 9.5px "PingFang SC", "Microsoft YaHei UI", sans-serif';
+  const tw = ctx.measureText(text).width + 12;
+  ctx.fillStyle = 'rgba(255, 251, 240, 0.94)';
+  ctx.strokeStyle = '#E07A5F';
+  ctx.lineWidth = 1.3;
+  ctx.beginPath();
+  ctx.roundRect(x - tw / 2, y - 11, tw, 17, 8);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#5C4330';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, x, y - 2);
+  ctx.restore();
+}
+
 function renderNamePill(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -487,32 +593,42 @@ function renderNamePill(
   isSelected: boolean,
   isTopExecutive = false,
   isDemo = false,
+  isStandbyDim = false,
 ): void {
-  ctx.font = '700 10px "PingFang SC", "Microsoft YaHei UI", sans-serif';
+  ctx.font = isLiveBound
+    ? '700 10px "PingFang SC", "Microsoft YaHei UI", sans-serif'
+    : '600 9.5px "PingFang SC", "Microsoft YaHei UI", sans-serif';
   const baseName = isTopExecutive ? `👑 ${name}` : name;
-  const label = isLiveBound ? `● ${baseName}` : baseName;
+  const label = isLiveBound
+    ? `● ${baseName}`
+    : isStandbyDim
+      ? `${baseName} · 待命`
+      : baseName;
   const tw = ctx.measureText(label).width;
   ctx.fillStyle = isSelected
     ? '#E07A5F'
     : isLiveBound
       ? isTopExecutive || isDemo
-        ? 'rgba(184, 115, 20, 0.94)'
-        : 'rgba(47, 102, 83, 0.92)'
-      : isTopExecutive
+        ? 'rgba(184, 115, 20, 0.96)'
+        : 'rgba(42, 116, 90, 0.96)'
+      : isTopExecutive && !isStandbyDim
         ? 'rgba(255, 244, 214, 0.95)'
-        : 'rgba(255, 250, 240, 0.88)';
+        : isStandbyDim
+          ? 'rgba(255, 250, 244, 0.84)'
+          : 'rgba(255, 250, 240, 0.88)';
   ctx.beginPath();
-  ctx.roundRect(x - tw / 2 - 6, y + 12, tw + 12, 16, 7);
+  ctx.roundRect(x - tw / 2 - 6, y + 10, tw + 12, 15, 7);
   ctx.fill();
   if (isTopExecutive && !isSelected) {
-    ctx.strokeStyle = '#D99B26';
+    ctx.strokeStyle = isLiveBound ? '#F7D277' : 'rgba(217, 155, 38, 0.65)';
     ctx.lineWidth = 1.2;
     ctx.stroke();
   }
-  ctx.fillStyle = isSelected || isLiveBound ? '#FFFFFF' : isTopExecutive ? '#7A4800' : '#6A5240';
+  ctx.fillStyle =
+    isSelected || isLiveBound ? '#FFFFFF' : isStandbyDim ? '#7A6656' : isTopExecutive ? '#7A4800' : '#6A5240';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(label, x, y + 20);
+  ctx.fillText(label, x, y + 17.5);
 }
 
 function renderOverheadBadge(
@@ -528,103 +644,129 @@ function renderOverheadBadge(
   if (!isLiveBound && state === 'idle') {
     return;
   }
-  const floatY = reducedMotion ? 0 : Math.sin(nowMs * 0.006) * 2;
+  const floatY = reducedMotion ? 0 : Math.sin(nowMs * 0.006) * 1.8;
   const by = y + floatY;
 
   let bg = '#FFFDF8';
+  let border = '#5C4330';
   let fg = '#4A3525';
-  let symbol = '…';
+  let symbol = '⋯ 处理中';
 
   switch (state) {
     case 'awaiting_approval':
       bg = '#F6AD55';
+      border = '#B45309';
       fg = '#4A2500';
-      symbol = '!';
+      symbol = '⚠ 待审批';
       break;
     case 'error':
       bg = '#E05252';
+      border = '#991B1B';
       fg = '#FFFFFF';
-      symbol = '✕';
+      symbol = '✕ 出错';
       break;
     case 'completed':
       bg = '#4EA885';
+      border = '#2F6653';
       fg = '#FFFFFF';
-      symbol = '✓';
+      symbol = '✓ 已完成';
       break;
     case 'coding':
       bg = '#E6F5EE';
-      fg = '#2F6653';
-      symbol = '</>';
+      border = '#3C886B';
+      fg = '#235342';
+      symbol = '</> 编码中';
       break;
     case 'reading':
       bg = '#EBF3F8';
-      fg = '#34617D';
-      symbol = '📖';
+      border = '#4A7C9B';
+      fg = '#284C63';
+      symbol = '📖 读代码';
       break;
     case 'researching':
-      bg = '#EFEBF4';
-      fg = '#5A4A70';
-      symbol = '🔍';
+      bg = '#EFEBF8';
+      border = '#6D5B97';
+      fg = '#4B3C70';
+      symbol = '🔍 查资料';
       break;
     case 'testing':
       bg = '#E6F5EE';
-      fg = '#2F6653';
-      symbol = '🧪';
+      border = '#3C886B';
+      fg = '#235342';
+      symbol = '🧪 跑测试';
       break;
     case 'planning':
-      bg = '#FAF2DE';
-      fg = '#8F5C0C';
-      symbol = '📋';
+      bg = '#FFF4DA';
+      border = '#C58B1E';
+      fg = '#7A4D08';
+      symbol = '📋 规划中';
       break;
     case 'running_command':
       bg = '#EBF0F5';
-      fg = '#3C5368';
-      symbol = '>_';
+      border = '#4A627A';
+      fg = '#2D3F52';
+      symbol = '>_ 跑命令';
       break;
     case 'waiting':
       bg = '#FFF4DC';
-      fg = '#8F5C0C';
-      symbol = '⏳';
+      border = '#C58B1E';
+      fg = '#7A4D08';
+      symbol = '⏳ 等待中';
       break;
     case 'submitting':
       bg = '#E6F5EE';
-      fg = '#2F6653';
-      symbol = '📤';
+      border = '#3C886B';
+      fg = '#235342';
+      symbol = '📤 交付中';
       break;
     case 'processing':
     case 'unknown':
       bg = '#F3ECE2';
-      fg = '#7A6250';
-      symbol = '⋯';
+      border = '#7A6250';
+      fg = '#5C4330';
+      symbol = '⋯ 处理中';
       break;
     default:
       bg = '#F3ECE2';
-      fg = '#7A6250';
-      symbol = '•';
+      border = '#7A6250';
+      fg = '#5C4330';
+      symbol = '• 运行中';
   }
 
   ctx.save();
+  ctx.font = '800 9.5px "Segoe UI Emoji", "PingFang SC", "Microsoft YaHei UI", sans-serif';
+  const pillW = Math.max(46, Math.round(ctx.measureText(symbol).width + 14));
+  ctx.shadowColor = 'rgba(61, 44, 33, 0.22)';
+  ctx.shadowBlur = 4;
+  ctx.shadowOffsetY = 1.5;
   ctx.fillStyle = bg;
-  ctx.strokeStyle = '#5C4330';
-  ctx.lineWidth = 1.4;
+  ctx.strokeStyle = border;
+  ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.roundRect(x - 13, by - 11, 26, 18, 8);
+  ctx.roundRect(x - pillW / 2, by - 12, pillW, 19, 9);
   ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
   ctx.stroke();
 
-  ctx.font = '700 10px "Segoe UI Emoji", "PingFang SC", sans-serif';
   ctx.fillStyle = fg;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(symbol, x, by - 2);
+  ctx.fillText(symbol, x, by - 2.5);
 
   // Real step checklist mini progress bar ONLY when update_steps reported real counts
   if (stepProgress && stepProgress.total > 0) {
+    const barW = Math.max(28, pillW - 10);
     const pct = Math.max(0, Math.min(1, stepProgress.completed / stepProgress.total));
     ctx.fillStyle = 'rgba(61, 44, 33, 0.25)';
-    ctx.fillRect(x - 11, by + 9, 22, 3);
+    ctx.beginPath();
+    ctx.roundRect(x - barW / 2, by + 9, barW, 3.5, 2);
+    ctx.fill();
     ctx.fillStyle = '#4EA885';
-    ctx.fillRect(x - 11, by + 9, Math.round(22 * pct), 3);
+    ctx.beginPath();
+    ctx.roundRect(x - barW / 2, by + 9, Math.max(3, Math.round(barW * pct)), 3.5, 2);
+    ctx.fill();
   }
   ctx.restore();
 }

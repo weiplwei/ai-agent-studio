@@ -44,7 +44,41 @@ function resolveCrossPetSpriteFile(characterId: string, pose: string): string | 
   return null;
 }
 
-const VALID_BACKDROP_THEMES = new Set(['warm_oak', 'mint_studio', 'sunset_loft']);
+const VALID_PET_IDS = new Set([
+  'shiba',
+  'husky',
+  'golden',
+  'ragdoll',
+  'calico',
+  'british_blue',
+  'orange_tabby',
+  'penguin',
+]);
+
+function resolvePetSpriteFile(petId: string): string | null {
+  const safe = String(petId || '').trim();
+  if (!VALID_PET_IDS.has(safe)) return null;
+  const roots = [
+    path.resolve(import.meta.dirname, '..', 'web', 'sprites', 'pets'),
+    path.resolve(import.meta.dirname, '..', '..', 'web', 'public', 'sprites', 'pets'),
+    path.resolve(process.cwd(), 'packages', 'web', 'public', 'sprites', 'pets'),
+  ];
+  for (const root of roots) {
+    const candidate = path.join(root, `${safe}.webp`);
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+const VALID_BACKDROP_THEMES = new Set([
+  'warm_oak',
+  'mint_studio',
+  'sunset_loft',
+  'dollhouse_day',
+  'dollhouse_night',
+  'dollhouse_club_day',
+  'dollhouse_club_night',
+]);
 
 function resolveStudioBackdropFile(theme: string): string | null {
   const safeTheme = String(theme || '').trim();
@@ -330,12 +364,42 @@ async function main(): Promise<void> {
             ui: { visibility: ['app'] },
           },
         },
+        {
+          name: 'studio_get_pet_sprite',
+          title: 'Read Studio Pet Sprite Data URL',
+          description: 'App-only tool returning a Studio pet WebP sprite as a data URL when sandbox CSP blocks localhost images',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              petId: { type: 'string' },
+            },
+            required: ['petId'],
+          },
+          _meta: {
+            ui: { visibility: ['app'] },
+          },
+        },
       ],
     };
   });
 
   server.setRequestHandler(CallToolRequestSchema, async (req) => {
     const name = req.params.name;
+    if (name === 'studio_get_pet_sprite') {
+      const args = (req.params.arguments ?? {}) as { petId?: string };
+      const filePath = resolvePetSpriteFile(String(args.petId ?? 'shiba'));
+      if (!filePath) {
+        return {
+          content: [{ type: 'text', text: 'Pet sprite not found' }],
+          structuredContent: { ok: false, dataUrl: null },
+        };
+      }
+      const b64 = fs.readFileSync(filePath).toString('base64');
+      return {
+        content: [{ type: 'text', text: 'OK' }],
+        structuredContent: { ok: true, dataUrl: `data:image/webp;base64,${b64}` },
+      };
+    }
     if (name === 'studio_get_backdrop') {
       const args = (req.params.arguments ?? {}) as { theme?: string };
       const filePath = resolveStudioBackdropFile(String(args.theme ?? 'warm_oak'));

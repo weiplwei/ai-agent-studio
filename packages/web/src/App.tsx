@@ -1,6 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import type { StudioSettings } from '@studio/shared';
-import { StudioCanvas, type IdleActorSelection, type SelectedEntity } from './studio/StudioCanvas.js';
+import {
+  StudioCanvas,
+  type CameraCommand,
+  type ClubCommandKind,
+  type IdleActorSelection,
+  type SelectedEntity,
+} from './studio/StudioCanvas.js';
+import type { ClubAttendanceMode } from './studio/dollhouse-scene.js';
 import { studioAudio } from './studio/audio.js';
 import type { CrossPetPose } from './studio/crosspet-sprites.js';
 import {
@@ -28,11 +35,20 @@ export const App: React.FC = () => {
     kind: LoungeActionKind;
     targetKey?: string;
   } | null>(null);
+  const [clubCommand, setClubCommand] = useState<{
+    seq: number;
+    kind: ClubCommandKind;
+    targetKey?: string;
+  } | null>(null);
+  const [clubAttendance, setClubAttendance] = useState<ClubAttendanceMode>('auto');
   const [loungeStats, setLoungeStats] = useState<LoungeAnticStats>(() => loadLoungeStats());
   const [theaterScene, setTheaterScene] = useState<LoungeTheaterScene | null>(null);
   const theaterSeqRef = React.useRef(0);
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
   const [resetCameraSeq, setResetCameraSeq] = useState(0);
+  const [cameraCommand, setCameraCommand] = useState<CameraCommand | null>(null);
+  const [activeFloor, setActiveFloor] = useState<-1 | 0 | 1 | 2 | 3>(0);
+  const [zoomPct, setZoomPct] = useState(78);
   const [showLegend, setShowLegend] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -40,8 +56,23 @@ export const App: React.FC = () => {
     setToast(msg);
   };
 
+  const issueCameraCommand = (kind: CameraCommand['kind'], floor?: -1 | 0 | 1 | 2 | 3) => {
+    if (kind === 'floor' && floor !== undefined) setActiveFloor(floor);
+    if (kind === 'reset') setActiveFloor(0);
+    setCameraCommand((prev) => ({ seq: (prev?.seq ?? 0) + 1, kind, floor }));
+  };
+
   const triggerLoungeAction = (kind: LoungeActionKind, targetKey?: string) => {
     setAnticCommand((prev) => ({ seq: (prev?.seq ?? 0) + 1, kind, targetKey }));
+  };
+
+  const triggerClubAction = (kind: ClubCommandKind, targetKey?: string) => {
+    setClubCommand((prev) => ({ seq: (prev?.seq ?? 0) + 1, kind, targetKey }));
+  };
+
+  const callAllToClub = () => {
+    triggerClubAction('call_all');
+    issueCameraCommand('floor', -1);
   };
 
   useEffect(() => {
@@ -76,6 +107,9 @@ export const App: React.FC = () => {
   }, [snapshot, loungeTarget]);
 
   const handleUpdateSettings = async (patch: Partial<StudioSettings>) => {
+    if (patch.sceneMode && patch.sceneMode !== 'dollhouse') {
+      setActiveFloor(0);
+    }
     try {
       await apiCall('/api/settings', { method: 'POST', body: JSON.stringify(patch) });
       await refresh();
@@ -120,8 +154,15 @@ export const App: React.FC = () => {
         selected={selected}
         onSelect={setSelected}
         resetCameraSeq={resetCameraSeq}
+        cameraCommand={cameraCommand}
+        activeFloor={activeFloor}
+        onRequestFloor={(fl) => issueCameraCommand('floor', fl)}
+        onZoomChange={setZoomPct}
         anticCommand={anticCommand}
+        clubCommand={clubCommand}
         onIdleSelect={setLoungeTarget}
+        onClubEvent={(msg) => showToast(msg)}
+        onClubAttendanceChange={setClubAttendance}
         onAnticTriggered={(evt) => {
           setLoungeStats((prev) => recordLoungeStat(evt.kind, prev));
           showToast(evt.message);
@@ -195,7 +236,7 @@ export const App: React.FC = () => {
       {showLegend && (
         <div className="legend-chip">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-            <span><strong>操作提示：</strong>拖拽平移 · 滚轮缩放 · 点击小人</span>
+            <span><strong>操作提示：</strong>拖动抓小人 · 点空白拖视角 · 滚轮缩放</span>
             <button
               type="button"
               aria-label="关闭操作提示"
@@ -214,49 +255,130 @@ export const App: React.FC = () => {
             </button>
           </div>
           <div style={{ marginTop: 3 }}>
-            <span style={{ color: '#2F6653', fontWeight: 700 }}>● 绿圈</span>=真实运行 · <span style={{ color: '#B87314', fontWeight: 700 }}>● 琥珀圈</span>=演示运行 · 点击摸鱼员工可抓包互动
+            <span style={{ color: '#2F6653', fontWeight: 700 }}>● 绿圈</span>=真实运行 · <span style={{ color: '#B87314', fontWeight: 700 }}>● 琥珀圈</span>=演示运行 · 点击或拎起休息员工可互动
           </div>
         </div>
       )}
 
+      {(snapshot.settings.sceneMode ?? 'isometric') === 'dollhouse' && (
+        <nav className="floor-nav-pill" aria-label="浮岛楼层导航">
+          {([
+            [0, '🏛️', '整栋浮岛全览'],
+            [3, '3F', '3F 架构 / HQ / 情报'],
+            [2, '2F', '2F 设计 / 开发 / 文档'],
+            [1, '1F', '1F 测试 / 休息区 / 草坪'],
+            [-1, '🎮', 'B1 潮玩会所（电竞/乒乓/台球/健身）'],
+          ] as Array<[-1 | 0 | 1 | 2 | 3, string, string]>).map(([fl, label, tip]) => (
+            <button
+              key={fl}
+              type="button"
+              title={tip}
+              className={`cozy-btn ${activeFloor === fl ? 'primary' : ''}`}
+              style={{ padding: '5px 8px', justifyContent: 'center' }}
+              onClick={() => issueCameraCommand('floor', fl)}
+            >
+              {label}
+            </button>
+          ))}
+          <button
+            type="button"
+            title="一键呼叫全部空闲员工来 B1 潮玩会所团建！"
+            className={`cozy-btn ${clubAttendance === 'all' && activeFloor === -1 ? 'coral' : ''}`}
+            style={{ padding: '5px 8px', justifyContent: 'center' }}
+            onClick={callAllToClub}
+          >
+            🎉
+          </button>
+        </nav>
+      )}
+
+      <div className="zoom-pill" aria-label="缩放控制">
+        <button
+          type="button"
+          className="cozy-btn"
+          style={{ padding: '3px 8px' }}
+          aria-label="缩小"
+          onClick={() => issueCameraCommand('zoom_out')}
+        >
+          －
+        </button>
+        <span style={{ fontSize: 11, fontWeight: 800, minWidth: 38, textAlign: 'center' }}>
+          {zoomPct}%
+        </span>
+        <button
+          type="button"
+          className="cozy-btn"
+          style={{ padding: '3px 8px' }}
+          aria-label="放大"
+          onClick={() => issueCameraCommand('zoom_in')}
+        >
+          ＋
+        </button>
+      </div>
+
       {loungeTarget && !selected && (
         <div className="lounge-action-bar" role="toolbar" aria-label="休息区互动">
           <span className="lounge-target-pill">
-            {loungeTarget.phase === 'slacking' ? '🐟 抓到摸鱼：' : '🧋 休息待命：'}
+            {(snapshot.settings.sceneMode ?? 'isometric') === 'dollhouse' && activeFloor === -1
+              ? '🎮 潮玩对局：'
+              : loungeTarget.phase === 'slacking'
+                ? '🐟 抓到摸鱼：'
+                : '🧋 休息待命：'}
             <strong>{loungeTarget.name}</strong>
           </span>
-          <button
-            type="button"
-            className="cozy-btn"
-            onClick={() => triggerLoungeAction('bonk', loungeTarget.key)}
-          >
-            🪵 敲打
-          </button>
-          <button
-            type="button"
-            className="cozy-btn coral"
-            onClick={() => triggerLoungeAction('whip', loungeTarget.key)}
-          >
-            {loungeTarget.supervisorPreviewName
-              ? loungeTarget.heartTip
-                ? `💗 派${loungeTarget.supervisorPreviewName}反鞭策`
-                : `💘 派${loungeTarget.supervisorPreviewName}鞭策`
-              : '⚡ 督工鞭策'}
-          </button>
-          <button
-            type="button"
-            className="cozy-btn"
-            onClick={() => triggerLoungeAction('noodle_dance', loungeTarget.key)}
-          >
-            🍜 泡面舞
-          </button>
-          <button
-            type="button"
-            className="cozy-btn"
-            onClick={() => triggerLoungeAction('coax', loungeTarget.key)}
-          >
-            🫧 摸头安抚
-          </button>
+          {(snapshot.settings.sceneMode ?? 'isometric') === 'dollhouse' && activeFloor === -1 ? (
+            <>
+              <button
+                type="button"
+                className="cozy-btn coral"
+                onClick={() => triggerClubAction('cheer', loungeTarget.key)}
+              >
+                🔥 为 {loungeTarget.name} 加油 (+2分)
+              </button>
+              <button
+                type="button"
+                className="cozy-btn"
+                onClick={() => triggerClubAction('rematch')}
+              >
+                🎲 换对手开新局
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="cozy-btn"
+                onClick={() => triggerLoungeAction('bonk', loungeTarget.key)}
+              >
+                🪵 敲打
+              </button>
+              <button
+                type="button"
+                className="cozy-btn coral"
+                onClick={() => triggerLoungeAction('whip', loungeTarget.key)}
+              >
+                {loungeTarget.supervisorPreviewName
+                  ? loungeTarget.heartTip
+                    ? `💗 派${loungeTarget.supervisorPreviewName}反鞭策`
+                    : `💘 派${loungeTarget.supervisorPreviewName}鞭策`
+                  : '⚡ 督工鞭策'}
+              </button>
+              <button
+                type="button"
+                className="cozy-btn"
+                onClick={() => triggerLoungeAction('noodle_dance', loungeTarget.key)}
+              >
+                🍜 泡面舞
+              </button>
+              <button
+                type="button"
+                className="cozy-btn"
+                onClick={() => triggerLoungeAction('coax', loungeTarget.key)}
+              >
+                🫧 摸头安抚
+              </button>
+            </>
+          )}
           <button
             type="button"
             className="cozy-btn"
@@ -279,12 +401,81 @@ export const App: React.FC = () => {
         </div>
       )}
 
+      {!loungeTarget &&
+        !selected &&
+        (snapshot.settings.sceneMode ?? 'isometric') === 'dollhouse' &&
+        activeFloor === -1 && (
+          <div className="lounge-action-bar" role="toolbar" aria-label="B1 潮玩会所互动">
+            <span className="lounge-target-pill">
+              🎮 <strong>B1 潮玩会所</strong>（纯本地娱乐 · 0 Token）
+            </span>
+            <button
+              type="button"
+              className={`cozy-btn ${clubAttendance === 'all' ? 'primary' : 'coral'}`}
+              onClick={() => triggerClubAction('call_all')}
+            >
+              🎉 全员来B1玩
+            </button>
+            <button
+              type="button"
+              className="cozy-btn coral"
+              onClick={() => triggerClubAction('cheer')}
+            >
+              📣 随机加油必杀
+            </button>
+            <button
+              type="button"
+              className="cozy-btn"
+              onClick={() => triggerClubAction('rematch')}
+            >
+              🎲 换对手开新局
+            </button>
+            {clubAttendance !== 'empty' && (
+              <button
+                type="button"
+                className="cozy-btn"
+                onClick={() => triggerClubAction('send_home')}
+              >
+                🧹 清空回主楼
+              </button>
+            )}
+            {clubAttendance !== 'auto' && (
+              <button
+                type="button"
+                className="cozy-btn"
+                onClick={() => triggerClubAction('auto_flow')}
+              >
+                🔄 自由轮换
+              </button>
+            )}
+            {snapshot.metrics.activeAgentsCount > 0 && (
+              <button
+                type="button"
+                className="cozy-btn primary"
+                onClick={() => issueCameraCommand('floor', 0)}
+              >
+                🟢 楼上 {snapshot.metrics.activeAgentsCount} 人真实工作中 · 查看
+              </button>
+            )}
+            <button
+              type="button"
+              className="cozy-btn"
+              onClick={() => issueCameraCommand('floor', 0)}
+            >
+              🏛️ 回主楼
+            </button>
+          </div>
+        )}
+
       <BottomDock
         activeModal={activeModal}
         attentionCount={snapshot.metrics.attentionRequiredCount}
         isDemo={snapshot.isDemo}
         onOpenModal={setActiveModal}
-        onResetCamera={() => setResetCameraSeq((n) => n + 1)}
+        onResetCamera={() => {
+          setActiveFloor(0);
+          setResetCameraSeq((n) => n + 1);
+        }}
         onMegaphoneRally={() => triggerLoungeAction('rally')}
         onTriggerDemo={async (kind) => {
           await apiCall('/api/demo/trigger', { method: 'POST', body: JSON.stringify({ kind }) });

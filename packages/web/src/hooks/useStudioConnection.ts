@@ -3,6 +3,7 @@ import { App } from '@modelcontextprotocol/ext-apps';
 import type { StudioSnapshot } from '@studio/shared';
 import { registerMcpSpriteLoader } from '../studio/crosspet-sprites.js';
 import { registerMcpStickerLoader } from '../studio/lounge-antics.js';
+import { registerMcpPetLoader } from '../studio/pet-sprites.js';
 import { registerMcpBackdropLoader } from '../studio/studio-backdrop.js';
 
 export interface McpBridgeState {
@@ -147,6 +148,13 @@ export function useStudioConnection() {
           });
           return (res?.structuredContent as { dataUrl?: string | null } | undefined)?.dataUrl ?? null;
         });
+        registerMcpPetLoader(async (petId) => {
+          const res = await app.callServerTool({
+            name: 'studio_get_pet_sprite',
+            arguments: { petId },
+          });
+          return (res?.structuredContent as { dataUrl?: string | null } | undefined)?.dataUrl ?? null;
+        });
         const caps = app.getHostCapabilities();
         const canMsg = Boolean(caps?.message);
         setMcpState({
@@ -188,6 +196,7 @@ export function useStudioConnection() {
       registerMcpSpriteLoader(null);
       registerMcpStickerLoader(null);
       registerMcpBackdropLoader(null);
+      registerMcpPetLoader(null);
     };
   }, []);
 

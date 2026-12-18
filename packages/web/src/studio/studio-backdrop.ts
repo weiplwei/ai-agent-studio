@@ -13,7 +13,14 @@ const backdropStatus = new Map<string, 'loading' | 'ok' | 'missing'>();
 const retriedLoopback = new Set<string>();
 const retriedMcp = new Set<string>();
 
-export type McpBackdropLoader = (theme: OfficeTheme) => Promise<string | null>;
+export type AnyBackdropKey =
+  | OfficeTheme
+  | 'dollhouse_day'
+  | 'dollhouse_night'
+  | 'dollhouse_club_day'
+  | 'dollhouse_club_night';
+
+export type McpBackdropLoader = (theme: AnyBackdropKey) => Promise<string | null>;
 let mcpBackdropLoader: McpBackdropLoader | null = null;
 
 export function clearMissingBackdropCache(): void {
@@ -33,12 +40,12 @@ export function registerMcpBackdropLoader(loader: McpBackdropLoader | null): voi
   }
 }
 
-export function getStudioBackdropUrl(theme: OfficeTheme): string {
+export function getStudioBackdropUrl(theme: AnyBackdropKey): string {
   const base = resolveCrossPetBaseUrl();
   return `${base}/studio-bg/${theme}.webp`;
 }
 
-export function getStudioBackdropImage(theme: OfficeTheme): HTMLImageElement | null {
+export function getStudioBackdropImage(theme: AnyBackdropKey): HTMLImageElement | null {
   if (typeof Image === 'undefined') return null;
   const status = backdropStatus.get(theme);
   if (status === 'missing') {
@@ -86,4 +93,12 @@ export function getStudioBackdropImage(theme: OfficeTheme): HTMLImageElement | n
     return img;
   }
   return null;
+}
+
+export function getDollhouseBackdropImage(isNight: boolean): HTMLImageElement | null {
+  return getStudioBackdropImage(isNight ? 'dollhouse_night' : 'dollhouse_day');
+}
+
+export function getClubBackdropImage(isNight: boolean): HTMLImageElement | null {
+  return getStudioBackdropImage(isNight ? 'dollhouse_club_night' : 'dollhouse_club_day');
 }

@@ -294,16 +294,19 @@ export function renderComicBubble(
 ): void {
   if (!text) return;
   ctx.save();
-  ctx.font = '700 10px "PingFang SC", "Microsoft YaHei UI", sans-serif';
+  ctx.font =
+    tone === 'slack'
+      ? '600 9.5px "PingFang SC", "Microsoft YaHei UI", sans-serif'
+      : '700 10px "PingFang SC", "Microsoft YaHei UI", sans-serif';
   const metrics = ctx.measureText(text);
-  const padX = 8;
-  const w = Math.min(188, Math.max(46, metrics.width + padX * 2));
-  const h = 20;
+  const padX = tone === 'slack' ? 7 : 8;
+  const w = Math.min(tone === 'slack' ? 148 : 188, Math.max(44, metrics.width + padX * 2));
+  const h = tone === 'slack' ? 18 : 20;
   const bx = x - w / 2;
-  const by = y - h - 18;
+  const by = y - h - (tone === 'slack' ? 10 : 16);
 
   const palette: Record<typeof tone, { bg: string; border: string; fg: string }> = {
-    slack: { bg: 'rgba(255, 252, 244, 0.94)', border: '#B99A7B', fg: '#5C4330' },
+    slack: { bg: 'rgba(255, 252, 245, 0.86)', border: 'rgba(185, 154, 123, 0.72)', fg: '#6E5644' },
     alert: { bg: '#FFF1F0', border: '#D9534F', fg: '#8A1F1D' },
     bonk: { bg: '#FFF6E5', border: '#D97706', fg: '#78350F' },
     whip: { bg: '#FFF0F6', border: '#DB2777', fg: '#831843' },

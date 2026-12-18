@@ -430,6 +430,94 @@ body,
   white-space: nowrap;
 }
 
+.top-settings-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 288px;
+  max-width: calc(100vw - 24px);
+  background: var(--cream-card);
+  border: 2px solid var(--oak-border);
+  border-radius: 18px;
+  padding: 12px 14px;
+  box-shadow: 0 16px 38px rgba(61, 44, 33, 0.24);
+  backdrop-filter: blur(10px);
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.popover-section-label {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--ink-muted);
+  margin-top: 2px;
+}
+
+.popover-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.popover-chip-row .cozy-btn {
+  padding: 4px 9px;
+  font-size: 11px;
+}
+
+.popover-toggle-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 6px;
+  border-top: 1px dashed #e2cdb3;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.popover-toggle-row label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.floor-nav-pill {
+  position: absolute;
+  left: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: var(--cream-card);
+  border: 2px solid var(--oak-border);
+  border-radius: 16px;
+  padding: 6px;
+  box-shadow: var(--shadow-cozy);
+  backdrop-filter: blur(8px);
+  z-index: 20;
+}
+
+.zoom-pill {
+  position: absolute;
+  right: 16px;
+  bottom: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--cream-card);
+  border: 2px solid var(--oak-border);
+  border-radius: 16px;
+  padding: 5px 8px;
+  box-shadow: var(--shadow-cozy);
+  backdrop-filter: blur(8px);
+  z-index: 20;
+  color: var(--oak-dark);
+}
+
 .toast-banner {
   position: absolute;
   bottom: 74px;
@@ -602,8 +690,15 @@ body,
     gap: 5px;
   }
 
-  .legend-chip {
+  .legend-chip,
+  .zoom-pill {
     display: none;
+  }
+
+  .floor-nav-pill {
+    left: 8px;
+    padding: 4px;
+    gap: 4px;
   }
 
   .lounge-action-bar {

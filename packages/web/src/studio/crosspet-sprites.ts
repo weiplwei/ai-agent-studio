@@ -134,7 +134,8 @@ export type CrossPetPose =
   | 'coaxed'
   | 'forgiven'
   | 'sorry'
-  | 'proud';
+  | 'proud'
+  | 'float';
 
 export function resolveSafePoseForCharacter(
   characterId: CrossPetCharacterId,
@@ -148,6 +149,9 @@ export function resolveSafePoseForCharacter(
   }
   if (pose === 'sorry' && characterId !== 'claude') {
     return 'sulk';
+  }
+  if (pose === 'float' && characterId !== 'gemini' && characterId !== 'gemini-magician') {
+    return 'surprised';
   }
   return pose;
 }

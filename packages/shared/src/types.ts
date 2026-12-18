@@ -252,12 +252,14 @@ export type WeatherMode = 'clear' | 'rain' | 'snow' | 'sakura';
 
 export type AvatarStyle = 'crosspet' | 'chibi_vector';
 export type BackdropStyle = 'illustrated' | 'procedural';
+export type SceneMode = 'isometric' | 'dollhouse';
 
 export interface StudioSettings {
   maxConcurrency: number;
   maxVisibleAgents: number;
   avatarStyle: AvatarStyle;
   backdropStyle?: BackdropStyle;
+  sceneMode?: SceneMode;
   officeTheme: OfficeTheme;
   dayNightMode: DayNightMode;
   weather: WeatherMode;

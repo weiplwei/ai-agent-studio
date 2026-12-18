@@ -6,7 +6,7 @@ class CozyAudioManager {
     this.muted = muted;
   }
 
-  playTone(kind: 'click' | 'notify' | 'success' | 'alert' | 'bonk' | 'whip' | 'coax' | 'megaphone'): void {
+  playTone(kind: 'click' | 'notify' | 'success' | 'alert' | 'bonk' | 'whip' | 'coax' | 'megaphone' | 'grab' | 'drop'): void {
     if (this.muted || typeof window === 'undefined') return;
     try {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -74,6 +74,22 @@ class CozyAudioManager {
         gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
         osc.start(now);
         osc.stop(now + 0.22);
+      } else if (kind === 'grab') {
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(380, now);
+        osc.frequency.exponentialRampToValueAtTime(640, now + 0.09);
+        gain.gain.setValueAtTime(0.038, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+        osc.start(now);
+        osc.stop(now + 0.11);
+      } else if (kind === 'drop') {
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(460, now);
+        osc.frequency.exponentialRampToValueAtTime(290, now + 0.09);
+        gain.gain.setValueAtTime(0.04, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+        osc.start(now);
+        osc.stop(now + 0.11);
       } else {
         osc.frequency.setValueAtTime(330, now);
         osc.frequency.setValueAtTime(280, now + 0.08);

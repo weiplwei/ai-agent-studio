@@ -40,6 +40,10 @@ describe('Illustrated 2.5D Studio Backdrops', () => {
       'utf8',
     );
     expect(mcpSrc).toContain('studio_get_backdrop');
-    expect(mcpSrc).toContain("new Set(['warm_oak', 'mint_studio', 'sunset_loft'])");
+    expect(mcpSrc).toContain("'warm_oak'");
+    expect(mcpSrc).toContain("'mint_studio'");
+    expect(mcpSrc).toContain("'sunset_loft'");
+    expect(mcpSrc).toContain("'dollhouse_day'");
+    expect(mcpSrc).toContain("'dollhouse_night'");
   });
 });
