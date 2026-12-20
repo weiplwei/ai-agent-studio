@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { createDefaultRoster } from '@studio/shared';
 import {
+  DOLLHOUSE_HQ_NOTE_PORTAL,
+  hitTestDollhouseHqNote,
   splitIdleAcrossAreas,
   type DollhouseArea,
 } from '../packages/web/src/studio/dollhouse-scene.js';
@@ -78,11 +80,82 @@ describe('4-area Starlight Dollhouse split, Roof/Dorm portals & Souvenirs', () =
     expect(mapped.get(keys[0])).toBe(9);
     expect(new Set(mapped.values()).size).toBe(keys.length);
 
-    expect(hitTestExtraFloorSlot(DORM_SLOTS, DORM_SLOTS[2].x, DORM_SLOTS[2].y - 10)).toBe(2);
+    expect(hitTestExtraFloorSlot(DORM_SLOTS, DORM_SLOTS[2].x, DORM_SLOTS[2].y - 34)).toBe(2);
 
+    // Center-outward bed ordering, taller sleeper proportions & alternating pillow tilts
+    expect(Math.abs(DORM_SLOTS[0].x)).toBeLessThanOrEqual(5);
+    for (let i = 0; i < 5; i += 1) {
+      expect(DORM_SLOTS[i].isSleeping).toBe(true);
+      expect(DORM_SLOTS[i].spriteHeight ?? 0).toBeGreaterThanOrEqual(90);
+      expect(Math.abs(DORM_SLOTS[i].sleepTiltRad ?? 0)).toBeGreaterThan(0.1);
+    }
+    const bedTilts = DORM_SLOTS.slice(0, 5).map((s) => Math.sign(s.sleepTiltRad ?? 0));
+    expect(bedTilts.some((s) => s < 0) && bedTilts.some((s) => s > 0)).toBe(true);
+
+    // Normal sleep: curved quilt clip, alternating head tilt, gentle breathing bob, reduced-motion safe
     const sleepMotion = computeExtraFloorMotion(DORM_SLOTS[0], 1000, 0, false);
+    const sleepMotionLater = computeExtraFloorMotion(DORM_SLOTS[0], 3050, 0, false);
+    const sleepMotionReduced = computeExtraFloorMotion(DORM_SLOTS[0], 1000, 0, true);
     expect(sleepMotion.hideShadow).toBe(true);
-    expect(sleepMotion.seatedClipY).toBe(DORM_SLOTS[0].y - 10);
+    expect(sleepMotion.isDormBed).toBe(true);
+    expect(sleepMotion.quiltClip).toEqual({
+      centerY: DORM_SLOTS[0].y - 30,
+      edgeY: DORM_SLOTS[0].y - 24,
+    });
+    expect(sleepMotion.seatedClipY).toBe(DORM_SLOTS[0].y - 30);
+    expect(sleepMotion.tiltPivotRatio ?? 0).toBeGreaterThan(0);
+    expect(sleepMotion.nameplateOffsetY ?? 0).toBeGreaterThan(0);
+    expect(sleepMotion.tiltRad).not.toBe(0);
+    expect(sleepMotion.offsetY).not.toBe(sleepMotionLater.offsetY);
+    expect(sleepMotionReduced.offsetY).toBe(0);
+
+    // Hover peek: un-clips, straightens head, switches to surprised & pops upward
+    const hoverPeek = computeExtraFloorMotion(DORM_SLOTS[0], 1000, 0, false, { isHovered: true });
+    expect(hoverPeek.quiltClip).toBeUndefined();
+    expect(hoverPeek.seatedClipY).toBeUndefined();
+    expect(hoverPeek.tiltRad).toBe(0);
+    expect(hoverPeek.poseOverride).toBe('surprised');
+    expect(hoverPeek.isDormHoverPeek).toBe(true);
+    expect(hoverPeek.offsetY).toBeLessThan(0);
+
+    // Bedtime reactions: coaxed/snooze stay tucked, waking/supervised un-clip and jump up
+    const coaxed = computeExtraFloorMotion(DORM_SLOTS[0], 1000, 0, false, {
+      dormReaction: { kind: 'coaxed', elapsedMs: 500, bubbleText: '💗' },
+    });
+    expect(coaxed.quiltClip).toBeDefined();
+    expect(coaxed.poseOverride).toBe('coaxed');
+
+    const snooze = computeExtraFloorMotion(DORM_SLOTS[0], 1000, 0, false, {
+      dormReaction: { kind: 'snooze', elapsedMs: 400, bubbleText: '🌙' },
+    });
+    expect(snooze.quiltClip).toBeDefined();
+    expect(snooze.poseOverride).toBe('happy');
+
+    const waking = computeExtraFloorMotion(DORM_SLOTS[0], 1000, 0, false, {
+      dormReaction: { kind: 'waking', elapsedMs: 300, bubbleText: '⏰' },
+    });
+    expect(waking.quiltClip).toBeUndefined();
+    expect(waking.offsetY).toBeLessThan(0);
+
+    const supervised = computeExtraFloorMotion(DORM_SLOTS[0], 1000, 0, false, {
+      dormReaction: { kind: 'supervised', elapsedMs: 300, bubbleText: '⚡' },
+    });
+    expect(supervised.quiltClip).toBeUndefined();
+    expect(supervised.offsetY).toBeLessThan(0);
+
+    // Empty HQ quick-jump note hit-testing
+    expect(
+      hitTestDollhouseHqNote(
+        DOLLHOUSE_HQ_NOTE_PORTAL.x + DOLLHOUSE_HQ_NOTE_PORTAL.w / 2,
+        DOLLHOUSE_HQ_NOTE_PORTAL.y + DOLLHOUSE_HQ_NOTE_PORTAL.h / 2,
+      ),
+    ).toBe(true);
+    expect(
+      hitTestDollhouseHqNote(
+        DOLLHOUSE_HQ_NOTE_PORTAL.x - 40,
+        DOLLHOUSE_HQ_NOTE_PORTAL.y + 10,
+      ),
+    ).toBe(false);
 
     const swingMotion = computeExtraFloorMotion(ROOF_SLOTS[3], 1000, 0, false);
     expect(swingMotion.hideShadow).toBe(true);

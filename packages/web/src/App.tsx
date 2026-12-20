@@ -243,10 +243,18 @@ export const App: React.FC = () => {
             catch: 'surprised',
             coax: 'coaxed',
           };
+          const fallbackPose =
+            evt.isDormBed && evt.kind === 'catch' ? 'sleeping' : fallbackPoseMap[evt.kind];
           const title =
-            evt.kind === 'whip' && evt.partnerName
-              ? `${evt.partnerName} 正在鞭策 ${evt.actorName}`
-              : `${evt.actorName} · 休息区剧场`;
+            evt.isDormBed && evt.kind === 'catch'
+              ? `${evt.actorName} · 躲进被窝`
+              : evt.isDormBed && evt.kind === 'whip' && evt.partnerName
+                ? `${evt.partnerName} 来宿舍叫 ${evt.actorName} 起床`
+                : evt.isDormBed
+                  ? `${evt.actorName} · 星梦宿舍小剧场`
+                  : evt.kind === 'whip' && evt.partnerName
+                    ? `${evt.partnerName} 正在鞭策 ${evt.actorName}`
+                    : `${evt.actorName} · 休息区剧场`;
 
           setTheaterScene({
             id: sceneId,
@@ -258,7 +266,8 @@ export const App: React.FC = () => {
             targetCrosspetId: evt.targetCrosspetId,
             supervisorCrosspetId: evt.supervisorCrosspetId,
             slackingKind: evt.slackingKind,
-            fallbackPose: fallbackPoseMap[evt.kind],
+            isDormBed: evt.isDormBed,
+            fallbackPose,
             durationMs,
             mediaUrl: null,
             fileName: null,
@@ -434,7 +443,9 @@ export const App: React.FC = () => {
               : (snapshot.settings.sceneMode ?? 'isometric') === 'dollhouse' && activeFloor === 4
                 ? '☁️ 天台休闲：'
                 : (snapshot.settings.sceneMode ?? 'isometric') === 'dollhouse' && activeFloor === -2
-                  ? '🛏️ 宿舍休憩：'
+                  ? loungeTarget.isSleepingInDorm
+                    ? '🛏️ 躲进被窝：'
+                    : '🛏️ 宿舍休憩：'
                   : loungeTarget.phase === 'slacking'
                     ? '🐟 抓到摸鱼：'
                     : '🧋 休息待命：'}
@@ -458,23 +469,58 @@ export const App: React.FC = () => {
               </button>
             </>
           ) : (snapshot.settings.sceneMode ?? 'isometric') === 'dollhouse' &&
+            activeFloor === -2 &&
+            loungeTarget.isSleepingInDorm ? (
+            <>
+              <button
+                type="button"
+                className="cozy-btn coral"
+                onClick={() => triggerClubAction('dorm_coax', loungeTarget.key)}
+              >
+                💗 轻拍哄睡
+              </button>
+              <button
+                type="button"
+                className="cozy-btn"
+                onClick={() => triggerClubAction('dorm_snooze', loungeTarget.key)}
+              >
+                🌙 再睡五分钟
+              </button>
+              <button
+                type="button"
+                className="cozy-btn"
+                onClick={() => {
+                  triggerClubAction('dorm_wake', loungeTarget.key);
+                  setLoungeTarget(null);
+                }}
+              >
+                ⏰ 敲床叫醒
+              </button>
+              <button
+                type="button"
+                className="cozy-btn"
+                onClick={() => {
+                  triggerClubAction('dorm_supervise', loungeTarget.key);
+                  setLoungeTarget(null);
+                }}
+              >
+                {loungeTarget.supervisorPreviewName
+                  ? `💘 派${loungeTarget.supervisorPreviewName}叫起床`
+                  : '⚡ 督促起床'}
+              </button>
+              <button type="button" className="cozy-btn" onClick={() => setActiveModal('customize')}>
+                👗 衣橱
+              </button>
+            </>
+          ) : (snapshot.settings.sceneMode ?? 'isometric') === 'dollhouse' &&
             (activeFloor === 4 || activeFloor === -2) ? (
             <>
               <button
                 type="button"
                 className="cozy-btn coral"
-                onClick={() => {
-                  studioAudio.playTone('coax');
-                  recordStatSafe('coax');
-                  const souv = tryEarnSouvenir('coax');
-                  const baseMsg =
-                    activeFloor === -2
-                      ? `💗 轻拍哄睡了 ${loungeTarget.name}，祝 ta 好梦～`
-                      : `💗 摸摸夸夸了 ${loungeTarget.name}，元气满满！`;
-                  showToast(souv.note ? `${baseMsg} · ${souv.note}` : baseMsg);
-                }}
+                onClick={() => triggerClubAction('dorm_coax', loungeTarget.key)}
               >
-                {activeFloor === -2 ? '💗 轻拍哄睡' : '💗 摸头夸夸'}
+                💗 摸头夸夸
               </button>
               {activeFloor === -2 && (
                 <button type="button" className="cozy-btn" onClick={() => setActiveModal('customize')}>

@@ -526,6 +526,22 @@ export function hitTestDollhouseClubPortal(worldX: number, worldY: number): bool
   );
 }
 
+export const DOLLHOUSE_HQ_NOTE_PORTAL = {
+  x: -104,
+  y: -90,
+  w: 208,
+  h: 28,
+} as const;
+
+export function hitTestDollhouseHqNote(worldX: number, worldY: number): boolean {
+  return (
+    worldX >= DOLLHOUSE_HQ_NOTE_PORTAL.x &&
+    worldX <= DOLLHOUSE_HQ_NOTE_PORTAL.x + DOLLHOUSE_HQ_NOTE_PORTAL.w &&
+    worldY >= DOLLHOUSE_HQ_NOTE_PORTAL.y &&
+    worldY <= DOLLHOUSE_HQ_NOTE_PORTAL.y + DOLLHOUSE_HQ_NOTE_PORTAL.h
+  );
+}
+
 const AUTO_AREA_PLANS: Array<{ club: number; roof: number; dorm: number }> = [
   { club: 4, roof: 2, dorm: 1 },
   { club: 2, roof: 2, dorm: 2 },
@@ -961,6 +977,7 @@ export function renderDollhouseScene(
   customBackdrop?: HTMLImageElement | null,
   clubPlayerCount = 0,
   isHoveringClubPortal = false,
+  hqNote: { label: string; isHover: boolean } | null = null,
 ): void {
   const isNight = phase === 'night';
 
@@ -1196,6 +1213,39 @@ export function renderDollhouseScene(
   const subTxt =
     clubPlayerCount > 0 ? `🔥 ${clubPlayerCount} 人激战中 · 点击下楼` : '🌙 暂无人游玩 · 点击进入';
   ctx.fillText(subTxt, cx, cp.y + floatOff + 30);
+
+  if (hqNote) {
+    const np = DOLLHOUSE_HQ_NOTE_PORTAL;
+    const nCx = np.x + np.w / 2;
+    const nLift = !reducedMotion && hqNote.isHover ? -1.5 : 0;
+    ctx.save();
+    ctx.shadowColor = hqNote.isHover ? 'rgba(224, 122, 95, 0.42)' : 'rgba(61, 44, 33, 0.2)';
+    ctx.shadowBlur = hqNote.isHover ? 10 : 5;
+    ctx.shadowOffsetY = 2;
+    ctx.fillStyle = hqNote.isHover ? '#FFF2E6' : 'rgba(255, 249, 234, 0.96)';
+    ctx.strokeStyle = hqNote.isHover ? '#E07A5F' : '#D4A15A';
+    ctx.lineWidth = hqNote.isHover ? 2 : 1.5;
+    ctx.beginPath();
+    ctx.roundRect(np.x, np.y + nLift, np.w, np.h, 12);
+    ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
+    ctx.stroke();
+
+    // Subtle pushpin dot on top edge
+    ctx.fillStyle = '#E07A5F';
+    ctx.beginPath();
+    ctx.arc(nCx, np.y + nLift + 1.5, 3, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.font = '700 10.5px "PingFang SC", "Microsoft YaHei UI", sans-serif';
+    ctx.fillStyle = '#5C402B';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(hqNote.label, nCx, np.y + nLift + np.h / 2 + 1);
+    ctx.restore();
+  }
 
   ctx.restore();
 }

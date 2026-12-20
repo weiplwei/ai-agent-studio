@@ -9,9 +9,19 @@ export interface ExtraFloorSlot {
   badge: string;
   pose: CrossPetPose;
   isSleeping?: boolean;
+  sleepTiltRad?: number;
   isSwing?: boolean;
   hideShadow?: boolean;
   spriteHeight?: number;
+}
+
+export interface ExtraFloorMotionOptions {
+  isHovered?: boolean;
+  dormReaction?: {
+    kind: 'coaxed' | 'snooze' | 'waking' | 'supervised';
+    elapsedMs: number;
+    bubbleText: string;
+  } | null;
 }
 
 export const ROOF_RETURN_PORTAL = {
@@ -66,12 +76,12 @@ export const ROOF_SLOTS: ExtraFloorSlot[] = [
 ];
 
 export const DORM_SLOTS: ExtraFloorSlot[] = [
-  // Upper floor: 5 pastel single beds calibrated to exact pillow centers
-  { x: -408, y: -52, facingLeft: false, badge: '💤 香甜午睡', pose: 'sleeping', isSleeping: true, hideShadow: true, spriteHeight: 68 },
-  { x: -206, y: -52, facingLeft: false, badge: '💤 呼呼大睡', pose: 'sleeping', isSleeping: true, hideShadow: true, spriteHeight: 68 },
-  { x: 0, y: -52, facingLeft: false, badge: '💤 星梦好眠', pose: 'sleeping', isSleeping: true, hideShadow: true, spriteHeight: 68 },
-  { x: 210, y: -52, facingLeft: false, badge: '💤 赖床五分钟', pose: 'sleeping', isSleeping: true, hideShadow: true, spriteHeight: 68 },
-  { x: 424, y: -52, facingLeft: false, badge: '💤 梦游星海', pose: 'sleeping', isSleeping: true, hideShadow: true, spriteHeight: 68 },
+  // Upper floor: 5 pastel single beds calibrated to exact 1px pillow centers in center-outward fill order (Bed 3 → 2 → 4 → 1 → 5)
+  { x: -1, y: -56, facingLeft: false, badge: '💤 星梦好眠', pose: 'sleeping', isSleeping: true, sleepTiltRad: -0.155, hideShadow: true, spriteHeight: 96 },
+  { x: -187, y: -56, facingLeft: false, badge: '💤 呼呼大睡', pose: 'sleeping', isSleeping: true, sleepTiltRad: 0.145, hideShadow: true, spriteHeight: 96 },
+  { x: 184, y: -56, facingLeft: false, badge: '💤 赖床五分钟', pose: 'sleeping', isSleeping: true, sleepTiltRad: 0.145, hideShadow: true, spriteHeight: 96 },
+  { x: -384, y: -56, facingLeft: false, badge: '💤 香甜午睡', pose: 'sleeping', isSleeping: true, sleepTiltRad: -0.155, hideShadow: true, spriteHeight: 96 },
+  { x: 382, y: -56, facingLeft: false, badge: '💤 梦游星海', pose: 'sleeping', isSleeping: true, sleepTiltRad: -0.155, hideShadow: true, spriteHeight: 96 },
   // Lower floor: wardrobe mirror rug, blue & lavender beanbags (clearing coffee table!), souvenir gallery
   { x: -334, y: 304, facingLeft: true, badge: '👗 对镜试衣', pose: 'proud', spriteHeight: 76 },
   { x: -116, y: 300, facingLeft: false, badge: '☕ 热可可夜话', pose: 'happy', spriteHeight: 74 },
@@ -155,7 +165,8 @@ export function hitTestExtraFloorSlot(
   let bestDist = Infinity;
   for (let i = 0; i < slots.length; i += 1) {
     const s = slots[i];
-    const d = Math.hypot(worldX - s.x, worldY - (s.y - 18));
+    const targetY = s.isSleeping ? s.y - 34 : s.y - 18;
+    const d = Math.hypot(worldX - s.x, worldY - targetY);
     if (d < bestDist) {
       bestDist = d;
       bestIdx = i;
@@ -192,41 +203,131 @@ export function computeExtraFloorMotion(
   nowMs: number,
   phaseOffsetMs: number,
   reducedMotion: boolean,
+  options?: ExtraFloorMotionOptions,
 ): ChibiClubMotion {
+  const rx = options?.dormReaction ?? null;
   if (slot.isSleeping) {
+    const spriteHeight = slot.spriteHeight ?? 96;
+    const baseTilt = slot.sleepTiltRad ?? -0.155;
+    const breathe = reducedMotion ? 0 : Math.sin((nowMs + phaseOffsetMs) * ((Math.PI * 2) / 4100));
+    const quiltClip = { centerY: slot.y - 30, edgeY: slot.y - 24 };
+
+    if (rx?.kind === 'coaxed') {
+      return {
+        poseOverride: rx.elapsedMs < 1800 ? 'coaxed' : 'forgiven',
+        offsetX: 0,
+        offsetY: reducedMotion ? 0 : -Math.abs(Math.sin(nowMs * 0.009)) * 2.2,
+        tiltRad: baseTilt * 0.55,
+        tiltPivotRatio: 0.58,
+        scaleX: 1,
+        scaleY: 1,
+        hideShadow: true,
+        seatedClipY: quiltClip.centerY,
+        quiltClip,
+        nameplateOffsetY: 36,
+        isDormBed: true,
+        dormReaction: rx,
+        spriteHeight,
+      };
+    }
+
+    if (rx?.kind === 'snooze') {
+      return {
+        poseOverride: rx.elapsedMs < 1400 ? 'happy' : 'sleeping',
+        offsetX: 0,
+        offsetY: reducedMotion ? 2 : 2.5 - ((breathe + 1) * 0.5) * 1.8,
+        tiltRad: baseTilt,
+        tiltPivotRatio: 0.58,
+        scaleX: 1,
+        scaleY: 1,
+        hideShadow: true,
+        seatedClipY: quiltClip.centerY,
+        quiltClip,
+        nameplateOffsetY: 36,
+        isDormBed: true,
+        dormReaction: rx,
+        spriteHeight,
+      };
+    }
+
+    if (rx?.kind === 'waking' || rx?.kind === 'supervised') {
+      return {
+        poseOverride:
+          rx.kind === 'waking'
+            ? rx.elapsedMs < 650
+              ? 'surprised'
+              : 'dizzy'
+            : 'surprised',
+        offsetX: 0,
+        offsetY: reducedMotion ? -6 : -8 - Math.abs(Math.sin(rx.elapsedMs * 0.015)) * 5,
+        tiltRad: reducedMotion ? 0 : Math.sin(rx.elapsedMs * 0.03) * 0.07,
+        tiltPivotRatio: 0.58,
+        scaleX: 1.05,
+        scaleY: 1.05,
+        hideShadow: true,
+        nameplateOffsetY: 36,
+        isDormBed: true,
+        dormReaction: rx,
+        spriteHeight,
+      };
+    }
+
+    if (options?.isHovered) {
+      return {
+        poseOverride: 'surprised',
+        offsetX: 0,
+        offsetY: reducedMotion ? -4 : -7,
+        tiltRad: 0,
+        tiltPivotRatio: 0.58,
+        scaleX: 1.06,
+        scaleY: 1.06,
+        hideShadow: true,
+        nameplateOffsetY: 36,
+        isDormBed: true,
+        isDormHoverPeek: true,
+        spriteHeight,
+      };
+    }
+
     return {
       poseOverride: slot.pose,
       offsetX: 0,
-      offsetY: 0,
-      tiltRad: 0,
-      scaleX: 1,
-      scaleY: 1,
+      offsetY: reducedMotion ? 0 : -((breathe + 1) * 0.5) * 2.2,
+      tiltRad: baseTilt,
+      tiltPivotRatio: 0.58,
+      scaleX: reducedMotion ? 1 : 1 + breathe * 0.012,
+      scaleY: reducedMotion ? 1 : 1 - breathe * 0.016,
       hideShadow: true,
-      seatedClipY: slot.y - 10,
-      spriteHeight: slot.spriteHeight ?? 68,
+      seatedClipY: quiltClip.centerY,
+      quiltClip,
+      nameplateOffsetY: 36,
+      isDormBed: true,
+      spriteHeight,
     };
   }
   if (slot.isSwing) {
     const sway = reducedMotion ? 0 : Math.sin(nowMs * 0.0024 + phaseOffsetMs);
     return {
-      poseOverride: slot.pose,
+      poseOverride: rx?.kind === 'coaxed' ? (rx.elapsedMs < 1800 ? 'coaxed' : 'forgiven') : slot.pose,
       offsetX: sway * 4.5,
       offsetY: reducedMotion ? 0 : -Math.abs(sway) * 2.5,
       tiltRad: sway * 0.075,
       scaleX: 1,
       scaleY: 1,
       hideShadow: true,
+      dormReaction: rx,
       spriteHeight: slot.spriteHeight ?? 68,
     };
   }
   return {
-    poseOverride: slot.pose,
+    poseOverride: rx?.kind === 'coaxed' ? (rx.elapsedMs < 1800 ? 'coaxed' : 'forgiven') : slot.pose,
     offsetX: 0,
     offsetY: reducedMotion ? 0 : Math.sin(nowMs * 0.003 + phaseOffsetMs) * 1.4,
     tiltRad: 0,
     scaleX: 1,
     scaleY: 1,
     hideShadow: slot.hideShadow,
+    dormReaction: rx,
     spriteHeight: slot.spriteHeight ?? 74,
   };
 }

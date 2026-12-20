@@ -19,10 +19,20 @@ export interface ChibiClubMotion {
   offsetX: number;
   offsetY: number;
   tiltRad: number;
+  tiltPivotRatio?: number;
   scaleX: number;
   scaleY: number;
   hideShadow?: boolean;
   seatedClipY?: number;
+  quiltClip?: { centerY: number; edgeY: number; halfWidth?: number };
+  nameplateOffsetY?: number;
+  isDormBed?: boolean;
+  isDormHoverPeek?: boolean;
+  dormReaction?: {
+    kind: 'coaxed' | 'snooze' | 'waking' | 'supervised';
+    elapsedMs: number;
+    bubbleText: string;
+  } | null;
   spriteHeight?: number;
 }
 
@@ -417,12 +427,12 @@ export function renderCharacterOverlay(
     !reducedMotion &&
     Math.floor((nowMs + phaseOffsetMs) / 1600) % 12 === 11;
   const isAnticNap = !grab && activeAntic?.phase === 'slacking' && activeAntic.slackingKind === 'nap' && !activeAntic.isHoverPeek;
-  const isDormNap = !grab && club?.poseOverride === 'sleeping';
+  const isDormBed = Boolean(!grab && club?.isDormBed);
 
-  if ((isPassiveNap || isAnticNap || isDormNap) && !reducedMotion) {
+  if ((isPassiveNap || isAnticNap) && !isDormBed && !reducedMotion) {
     const zFloat = ((nowMs + phaseOffsetMs) * 0.02) % 14;
     ctx.font = '700 10px sans-serif';
-    ctx.fillStyle = isDormNap ? 'rgba(104, 86, 168, 0.92)' : 'rgba(92, 118, 141, 0.85)';
+    ctx.fillStyle = 'rgba(92, 118, 141, 0.85)';
     ctx.fillText('Zzz', cx + 15, y - spriteH + 12 - zFloat);
   }
 
@@ -439,6 +449,23 @@ export function renderCharacterOverlay(
       renderCoaxHearts(ctx, x, y, activeAntic.elapsedMs, reducedMotion);
     }
     renderComicBubble(ctx, cx, badgeY + 4, activeAntic.bubbleText, activeAntic.bubbleTone);
+  } else if (club?.dormReaction) {
+    if (club.dormReaction.kind === 'coaxed') {
+      renderCoaxHearts(ctx, cx, y - (club.isDormBed ? 22 : 0), club.dormReaction.elapsedMs, reducedMotion);
+      renderComicBubble(ctx, cx, badgeY + 4, club.dormReaction.bubbleText, 'coax');
+    } else if (club.dormReaction.kind === 'snooze') {
+      renderSnoozeStars(ctx, cx, y - spriteH + 14, club.dormReaction.elapsedMs, reducedMotion);
+      renderComicBubble(ctx, cx, badgeY + 4, club.dormReaction.bubbleText, 'slack');
+    } else if (club.dormReaction.kind === 'waking') {
+      renderBonkStickEffect(ctx, cx, y - 22, club.dormReaction.elapsedMs, reducedMotion);
+      renderComicBubble(ctx, cx, badgeY + 4, club.dormReaction.bubbleText, 'bonk');
+    } else {
+      renderComicBubble(ctx, cx, badgeY + 4, club.dormReaction.bubbleText, 'whip');
+    }
+  } else if (isDormBed && club?.isDormHoverPeek) {
+    renderComicBubble(ctx, cx, badgeY + 4, '👀 唔…老板来了？', 'alert');
+  } else if (isDormBed) {
+    renderCompactSleepZz(ctx, cx, y - spriteH + bounce, nowMs, phaseOffsetMs, reducedMotion);
   } else if (p.duelBadge && !isLiveBound) {
     renderDuelTag(ctx, cx, badgeY, p.duelBadge);
   } else {
@@ -447,7 +474,7 @@ export function renderCharacterOverlay(
   renderNamePill(
     ctx,
     x,
-    (isCrossPet ? y + 2 : y) + labelOffsetY,
+    (isCrossPet ? y + 2 : y) + labelOffsetY + (club?.nameplateOffsetY ?? 0),
     p.name,
     isLiveBound,
     isSelected,
@@ -487,6 +514,10 @@ function renderCrossPetSprite(
     } else if (activeAntic.phase === 'slacking' && activeAntic.slackingKind === 'noodle_dance') {
       bounce = -Math.abs(Math.sin(nowMs * 0.012)) * 4.5;
       tiltRad = Math.sin(nowMs * 0.012) * 0.08;
+    } else if (activeAntic.phase === 'slacking' && activeAntic.slackingKind === 'nap' && !activeAntic.isHoverPeek) {
+      const b = Math.sin((nowMs + (p.phaseOffsetMs ?? 0)) * ((Math.PI * 2) / 4100));
+      bounce = -((b + 1) * 0.5) * 1.8;
+      tiltRad = 0.085;
     } else if (activeAntic.phase === 'bonked' && activeAntic.elapsedMs < 1700) {
       const impact = (activeAntic.elapsedMs % 420) / 420;
       if (impact > 0.35 && impact < 0.72) {
@@ -548,7 +579,19 @@ function renderCrossPetSprite(
 
   // Draw CrossPet WebP anchored at feet (y + 10) minus liftPx, rotating around pinch point when grabbed
   ctx.save();
-  if (club?.seatedClipY !== undefined) {
+  if (club?.quiltClip) {
+    const qHalfW = club.quiltClip.halfWidth ?? targetW * 0.62;
+    const topBound = y - targetH - 48;
+    const { centerY, edgeY } = club.quiltClip;
+    const ctrlY = 2 * centerY - edgeY;
+    ctx.beginPath();
+    ctx.moveTo(drawX - qHalfW, topBound);
+    ctx.lineTo(drawX + qHalfW, topBound);
+    ctx.lineTo(drawX + qHalfW, edgeY);
+    ctx.quadraticCurveTo(drawX, ctrlY, drawX - qHalfW, edgeY);
+    ctx.closePath();
+    ctx.clip();
+  } else if (club?.seatedClipY !== undefined) {
     ctx.beginPath();
     ctx.rect(drawX - targetW, y - targetH - 40, targetW * 2, club.seatedClipY - (y - targetH - 40));
     ctx.clip();
@@ -561,14 +604,35 @@ function renderCrossPetSprite(
     ctx.rotate(grab.swingRad);
     ctx.translate(0, targetH * 0.72);
   } else {
-    ctx.translate(drawX, y + 10 + bounce);
+    const pivotRatio =
+      club?.tiltPivotRatio ??
+      (activeAntic?.phase === 'slacking' && activeAntic.slackingKind === 'nap' ? 0.55 : 0);
+    const pivotY = targetH * pivotRatio;
+    ctx.translate(drawX, y + 10 + bounce - pivotY);
     if (tiltRad !== 0) {
       ctx.rotate(tiltRad);
     }
+    ctx.translate(0, pivotY);
   }
   ctx.scale((facingLeft ? -1 : 1) * scaleX, scaleY);
   ctx.drawImage(sprite, -targetW / 2, -targetH, targetW, targetH);
   ctx.restore();
+
+  if (club?.quiltClip) {
+    const seamHalfW = targetW * 0.34;
+    const { centerY, edgeY } = club.quiltClip;
+    const seamEdgeY = centerY + (edgeY - centerY) * 0.55;
+    const seamCtrlY = 2 * centerY - seamEdgeY;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(74, 53, 37, 0.16)';
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(drawX - seamHalfW, seamEdgeY);
+    ctx.quadraticCurveTo(drawX, seamCtrlY, drawX + seamHalfW, seamEdgeY);
+    ctx.stroke();
+    ctx.restore();
+  }
 
   if (activeAntic?.phase === 'slacking' && activeAntic.slackingKind === 'noodle_dance') {
     renderNoodleCupCostume(
@@ -808,6 +872,75 @@ function renderOverheadBadge(
     ctx.beginPath();
     ctx.roundRect(x - barW / 2, by + 9, Math.max(3, Math.round(barW * pct)), 3.5, 2);
     ctx.fill();
+  }
+  ctx.restore();
+}
+
+function renderCompactSleepZz(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  topY: number,
+  nowMs: number,
+  phaseOffsetMs: number,
+  reducedMotion: boolean,
+): void {
+  const bob = reducedMotion ? 0 : Math.sin((nowMs + phaseOffsetMs) * ((Math.PI * 2) / 3600)) * 2.2;
+  const px = cx + 26;
+  const py = topY + 14 + bob;
+  ctx.save();
+  ctx.shadowColor = 'rgba(74, 53, 98, 0.2)';
+  ctx.shadowBlur = 4;
+  ctx.shadowOffsetY = 1;
+  ctx.fillStyle = 'rgba(255, 250, 245, 0.94)';
+  ctx.strokeStyle = 'rgba(138, 118, 184, 0.78)';
+  ctx.lineWidth = 1.3;
+  ctx.beginPath();
+  ctx.roundRect(px - 11, py - 8, 22, 16, 8);
+  ctx.fill();
+  ctx.shadowColor = 'transparent';
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
+  ctx.stroke();
+
+  ctx.font = '800 9.5px "PingFang SC", "Microsoft YaHei UI", sans-serif';
+  ctx.fillStyle = '#6856A8';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('Zz', px, py + 0.5);
+
+  if (!reducedMotion) {
+    const cycle = ((nowMs + phaseOffsetMs) % 2400) / 2400;
+    const alpha = Math.sin(cycle * Math.PI) * 0.78;
+    ctx.globalAlpha = Math.max(0, alpha);
+    ctx.font = '700 8.5px sans-serif';
+    ctx.fillStyle = '#7E6BBF';
+    ctx.fillText('z', px + 10 + cycle * 4, py - 10 - cycle * 9);
+  }
+  ctx.restore();
+}
+
+function renderSnoozeStars(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  topY: number,
+  elapsedMs: number,
+  reducedMotion: boolean,
+): void {
+  const stars = [
+    { dx: -24, dy: 4, phase: 0, size: 11 },
+    { dx: 24, dy: 0, phase: 1.7, size: 12 },
+    { dx: 4, dy: -12, phase: 3.1, size: 10 },
+  ];
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (const s of stars) {
+    const pulse = reducedMotion ? 0.9 : 0.45 + 0.55 * Math.abs(Math.sin(elapsedMs * 0.0055 + s.phase));
+    const lift = reducedMotion ? 0 : Math.sin(elapsedMs * 0.004 + s.phase) * 3;
+    ctx.globalAlpha = pulse;
+    ctx.font = `700 ${s.size}px sans-serif`;
+    ctx.fillStyle = '#F2B84B';
+    ctx.fillText('✦', cx + s.dx, topY + s.dy + lift);
   }
   ctx.restore();
 }

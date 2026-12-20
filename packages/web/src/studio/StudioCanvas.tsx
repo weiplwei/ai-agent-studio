@@ -44,6 +44,7 @@ import {
   getDollhouseRoomForDepartment,
   getDollhouseSlotPosition,
   hitTestDollhouseClubPortal,
+  hitTestDollhouseHqNote,
   hitTestDollhouseRoom,
   planDollhouseIdleZones,
   renderDollhouseScene,
@@ -171,6 +172,7 @@ export interface IdleActorSelection {
   bubbleText: string;
   supervisorPreviewName: string | null;
   heartTip: boolean;
+  isSleepingInDorm?: boolean;
 }
 
 export interface AnticTriggerEvent {
@@ -180,6 +182,7 @@ export interface AnticTriggerEvent {
   targetCrosspetId?: CrossPetCharacterId;
   supervisorCrosspetId?: CrossPetCharacterId;
   slackingKind?: SlackingKind;
+  isDormBed?: boolean;
   message: string;
 }
 
@@ -192,7 +195,11 @@ export type ClubCommandKind =
   | 'call_main'
   | 'send_home'
   | 'auto_flow'
-  | 'send_actor_main';
+  | 'send_actor_main'
+  | 'dorm_coax'
+  | 'dorm_snooze'
+  | 'dorm_wake'
+  | 'dorm_supervise';
 
 export interface CameraCommand {
   seq: number;
@@ -368,11 +375,24 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
   const manualClubOverridesRef = useRef<Map<string, ClubRoomId>>(new Map());
   const manualRoofSlotsRef = useRef<Map<string, number>>(new Map());
   const manualDormSlotsRef = useRef<Map<string, number>>(new Map());
+  const dormReactionsRef = useRef<
+    Map<
+      string,
+      {
+        kind: 'coaxed' | 'snooze' | 'waking' | 'supervised';
+        startedAt: number;
+        expiresAt: number;
+        bubbleText: string;
+        wakeToMainAt?: number;
+      }
+    >
+  >(new Map());
+  const hqNoteTargetFloorRef = useRef<DollhouseFloor | null>(null);
   const clubShuffleOffsetRef = useRef(0);
   const visibleFloorKeysRef = useRef<Set<string> | null>(null);
   const petInteractRef = useRef<Map<PetId, { pettedUntil: number; bubble: string }>>(new Map());
   const latestPetsRef = useRef<PetRenderInstance[]>([]);
-  const portalHoverRef = useRef<'to_club' | 'to_main' | 'dorm_wardrobe' | 'dorm_souvenir' | null>(null);
+  const portalHoverRef = useRef<'to_club' | 'to_main' | 'dorm_wardrobe' | 'dorm_souvenir' | 'hq_note' | null>(null);
   const hoveredKeyRef = useRef<string | null>(null);
   const cameraRef = useRef({ x: -120, y: -330, zoom: 0.78 });
   const prevSceneModeRef = useRef<SceneMode>(snapshot.settings.sceneMode ?? 'isometric');
@@ -633,6 +653,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           manualClubOverridesRef.current.delete(key);
           manualRoofSlotsRef.current.delete(key);
           manualDormSlotsRef.current.delete(key);
+          dormReactionsRef.current.delete(key);
           if (grabRef.current.active && grabRef.current.actorKey === key) {
             grabRef.current.active = false;
             grabRef.current.isDragging = false;
@@ -741,6 +762,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         manualClubOverridesRef.current.delete(k);
         manualRoofSlotsRef.current.delete(k);
         manualDormSlotsRef.current.delete(k);
+        dormReactionsRef.current.delete(k);
         if (grabRef.current.active && grabRef.current.actorKey === k) {
           grabRef.current.active = false;
           grabRef.current.isDragging = false;
@@ -958,12 +980,101 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         manualClubOverridesRef.current.delete(target.key);
         manualRoofSlotsRef.current.delete(target.key);
         manualDormSlotsRef.current.delete(target.key);
+        dormReactionsRef.current.delete(target.key);
         clubStateRef.current.lastParticipantSig = '';
         target.dhFloorLock = 'main';
         target.dhLastArea = null;
         target.manualHoldUntil = now + 300_000;
         studioAudio.playTone('drop');
         onClubEventRef.current?.(`🏛️ 已将 ${target.name} 送回主楼待命～`);
+      }
+    } else if (clubCommand.kind === 'dorm_coax' && clubCommand.targetKey) {
+      const target = actors.get(clubCommand.targetKey);
+      if (target && target.wantLounge) {
+        const isBed = Boolean(target.extraSlot?.isSleeping);
+        dormReactionsRef.current.set(target.key, {
+          kind: 'coaxed',
+          startedAt: now,
+          expiresAt: now + 3800,
+          bubbleText: isBed ? '💗 呼噜噜…老板轻拍好安心～' : '💗 谢谢老板夸夸，元气满满！',
+        });
+        studioAudio.playTone('coax');
+        onAnticTriggeredRef.current?.({
+          kind: 'coax',
+          actorName: target.name,
+          targetCrosspetId: target.appearance.crosspetId,
+          isDormBed: isBed,
+          message: isBed
+            ? `💗 轻拍哄睡了 ${target.name}，祝 ta 好梦～`
+            : `💗 摸头夸夸了 ${target.name}，元气满满！`,
+        });
+      }
+    } else if (clubCommand.kind === 'dorm_snooze' && clubCommand.targetKey) {
+      const target = actors.get(clubCommand.targetKey);
+      if (target && target.wantLounge) {
+        dormReactionsRef.current.set(target.key, {
+          kind: 'snooze',
+          startedAt: now,
+          expiresAt: now + 4200,
+          bubbleText: '🌙 耶！再睡五分钟，就五分钟……',
+        });
+        target.dhFloorLock = 'dorm';
+        target.manualHoldUntil = Math.max(target.manualHoldUntil, now) + 300_000;
+        studioAudio.playTone('coax');
+        onEarnSouvenirRef.current?.('nap');
+        onClubEventRef.current?.(`🌙 批准 ${target.name} 再多睡五分钟，盖好小被子啦～`);
+      }
+    } else if (clubCommand.kind === 'dorm_wake' && clubCommand.targetKey) {
+      const target = actors.get(clubCommand.targetKey);
+      if (target && target.wantLounge) {
+        dormReactionsRef.current.set(target.key, {
+          kind: 'waking',
+          startedAt: now,
+          expiresAt: now + 1350,
+          wakeToMainAt: now + 1200,
+          bubbleText: '⏰ 呜哇！马上起床回工位！',
+        });
+        studioAudio.playTone('bonk');
+        onAnticTriggeredRef.current?.({
+          kind: 'bonk',
+          actorName: target.name,
+          targetCrosspetId: target.appearance.crosspetId,
+          isDormBed: true,
+          message: `⏰ 轻敲床头叫醒了 ${target.name}，正在打起精神回主楼工位！`,
+        });
+      }
+    } else if (clubCommand.kind === 'dorm_supervise' && clubCommand.targetKey) {
+      const target = actors.get(clubCommand.targetKey);
+      if (target && target.wantLounge) {
+        const idleCandidates = Array.from(actors.values())
+          .filter((a) => a.wantLounge && a.rosterId)
+          .map((a) => ({
+            key: a.key,
+            name: a.name,
+            crosspetId: a.appearance.crosspetId,
+          }));
+        const supChoice = selectWhipSupervisor(target.key, target.appearance.crosspetId, idleCandidates);
+        dormReactionsRef.current.set(target.key, {
+          kind: 'supervised',
+          startedAt: now,
+          expiresAt: now + 1450,
+          wakeToMainAt: now + 1300,
+          bubbleText: supChoice
+            ? `⚡ ${supChoice.name}来掀被子啦！快起床！`
+            : '⚡ 老板来查寝啦！马上回工位！',
+        });
+        studioAudio.playTone('whip');
+        onAnticTriggeredRef.current?.({
+          kind: 'whip',
+          actorName: target.name,
+          partnerName: supChoice?.name,
+          targetCrosspetId: target.appearance.crosspetId,
+          supervisorCrosspetId: supChoice?.crosspetId,
+          isDormBed: true,
+          message: supChoice
+            ? `💘 派出 ${supChoice.name} 去床边叫起床：${target.name} 乖乖回主楼啦！`
+            : `⚡ 老板亲自查寝，叫醒了 ${target.name} 回主楼！`,
+        });
       }
     } else if (clubCommand.kind === 'call_all') {
       const msg =
@@ -1310,6 +1421,26 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         actor.screenY = scr.y;
       }
 
+      // Tick timed Dorm bedtime reactions (auto wake-to-main after startled jump)
+      for (const [key, rx] of dormReactionsRef.current.entries()) {
+        const actor = actorsRef.current.get(key);
+        if (!actor || !actor.wantLounge) {
+          dormReactionsRef.current.delete(key);
+          continue;
+        }
+        if (rx.wakeToMainAt && clockNow >= rx.wakeToMainAt) {
+          manualDormSlotsRef.current.delete(key);
+          actor.dhFloorLock = 'main';
+          actor.dhLastArea = null;
+          actor.manualHoldUntil = clockNow + 300_000;
+          dormReactionsRef.current.delete(key);
+          continue;
+        }
+        if (clockNow > rx.expiresAt) {
+          dormReactionsRef.current.delete(key);
+        }
+      }
+
       // Compute strict Zero-Cloning 4-area split (Main / Roof / B1 Club / B2 Dorm)
       const allActors = Array.from(actorsRef.current.values());
       const floorRotation =
@@ -1599,13 +1730,50 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
             ctx.lineWidth = 3;
             ctx.setLineDash([6, 4]);
             ctx.beginPath();
-            ctx.ellipse(hs.x, hs.y, hs.isSleeping ? 46 : 34, hs.isSleeping ? 24 : 16, 0, 0, Math.PI * 2);
+            ctx.ellipse(
+              hs.x,
+              hs.isSleeping ? hs.y - 30 : hs.y,
+              hs.isSleeping ? 46 : 34,
+              hs.isSleeping ? 24 : 16,
+              0,
+              0,
+              Math.PI * 2,
+            );
             ctx.fill();
             ctx.stroke();
             ctx.restore();
           }
         }
       } else if (isDollhouse) {
+        let hqNote: { label: string; isHover: boolean } | null = null;
+        hqNoteTargetFloorRef.current = null;
+        if (floorSplit) {
+          const gmActor = allActors.find((a) => a.rosterId === 'emp-gm');
+          const hqOccupied = allActors.some(
+            (a) => floorSplit.mainKeys.has(a.key) && a.dhRoomId === 'dh-hq',
+          );
+          if (gmActor && gmActor.wantLounge && !floorSplit.mainKeys.has(gmActor.key) && !hqOccupied) {
+            if (floorSplit.dormKeys.has(gmActor.key)) {
+              hqNoteTargetFloorRef.current = -2;
+              hqNote = {
+                label: `🛏️ ${gmActor.name} 在星梦宿舍午睡 ›`,
+                isHover: portalHoverRef.current === 'hq_note',
+              };
+            } else if (floorSplit.roofKeys.has(gmActor.key)) {
+              hqNoteTargetFloorRef.current = 4;
+              hqNote = {
+                label: `☁️ ${gmActor.name} 在天台花园散心 ›`,
+                isHover: portalHoverRef.current === 'hq_note',
+              };
+            } else if (floorSplit.clubKeys.has(gmActor.key)) {
+              hqNoteTargetFloorRef.current = -1;
+              hqNote = {
+                label: `🎮 ${gmActor.name} 在 B1 潮玩会所 ›`,
+                isHover: portalHoverRef.current === 'hq_note',
+              };
+            }
+          }
+        }
         renderDollhouseScene(
           ctx,
           timePhase,
@@ -1615,6 +1783,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           dollhouseBackdrop,
           floorSplit?.clubKeys.size ?? 0,
           portalHoverRef.current === 'to_club',
+          hqNote,
         );
         if (!dollhouseBackdrop) {
           renderWarmIndoorLamps(
@@ -1833,11 +2002,21 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
               ((sel.agentId && sel.agentId === a.agentId) ||
                 (sel.rosterId && sel.rosterId === a.rosterId)),
           );
+          const dormRx = dormReactionsRef.current.get(a.key);
           const clubMotion =
             isClubFloor && !isDragged
               ? computeClubActorMotion(clubStateRef.current, a.key, nowMs, snap.settings.reducedMotion, clockNow)
               : (isRoofFloor || isDormFloor) && !isDragged && a.extraSlot
-                ? computeExtraFloorMotion(a.extraSlot, nowMs, a.phaseOffsetMs, snap.settings.reducedMotion)
+                ? computeExtraFloorMotion(a.extraSlot, nowMs, a.phaseOffsetMs, snap.settings.reducedMotion, {
+                    isHovered: hoveredKeyRef.current === a.key && !gState.active,
+                    dormReaction: dormRx
+                      ? {
+                          kind: dormRx.kind,
+                          elapsedMs: Math.max(0, clockNow - dormRx.startedAt),
+                          bubbleText: dormRx.bubbleText,
+                        }
+                      : null,
+                  })
                 : null;
           cachedClubMotion.set(a.key, clubMotion);
           const anticRender = isExtraFloor ? null : getActorAnticRender(a);
@@ -2079,8 +2258,9 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     if (!world) return null;
     const isDollhouse = (snapshotRef.current.settings.sceneMode ?? 'isometric') === 'dollhouse';
     const isClubFloor = isDollhouse && activeFloorRef.current === -1;
-    const halfW = isDollhouse ? 38 : 30;
-    const topH = isDollhouse ? 88 : 64;
+    const isDormFloor = isDollhouse && activeFloorRef.current === -2;
+    const baseHalfW = isDollhouse ? 38 : 30;
+    const baseTopH = isDollhouse ? 88 : 64;
 
     const vis = visibleFloorKeysRef.current;
     const frontToBack = Array.from(actorsRef.current.values())
@@ -2092,11 +2272,15 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     for (const actor of frontToBack) {
       const ax = isDollhouse ? actor.dhX : actor.screenX;
       const ay = isDollhouse ? actor.dhY : actor.screenY;
+      const isBedSleeper = isDormFloor && Boolean(actor.extraSlot?.isSleeping);
+      const actorHalfW = isBedSleeper ? 46 : baseHalfW;
+      const actorTopH = isBedSleeper ? 102 : baseTopH;
+      const actorBottomPad = isBedSleeper ? 14 : 18;
       if (
-        world.worldX >= ax - halfW &&
-        world.worldX <= ax + halfW &&
-        world.worldY >= ay - topH &&
-        world.worldY <= ay + 18
+        world.worldX >= ax - actorHalfW &&
+        world.worldX <= ax + actorHalfW &&
+        world.worldY >= ay - actorTopH &&
+        world.worldY <= ay + actorBottomPad
       ) {
         return actor;
       }
@@ -2114,6 +2298,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     const isDollhouse = (snapshotRef.current.settings.sceneMode ?? 'isometric') === 'dollhouse';
 
     if (hit && hit.wantLounge && hit.rosterId && world) {
+      dormReactionsRef.current.delete(hit.key);
       grabRef.current = {
         active: true,
         isDragging: false,
@@ -2295,6 +2480,18 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         e.currentTarget.style.cursor = 'pointer';
         return;
       }
+    }
+    if (
+      isDollhouseHover &&
+      worldHover &&
+      currFloorHover >= 0 &&
+      currFloorHover <= 3 &&
+      hqNoteTargetFloorRef.current !== null &&
+      hitTestDollhouseHqNote(worldHover.worldX, worldHover.worldY)
+    ) {
+      portalHoverRef.current = 'hq_note';
+      e.currentTarget.style.cursor = 'pointer';
+      return;
     }
     portalHoverRef.current = null;
 
@@ -2556,10 +2753,27 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
       }
     }
 
+    if (
+      !hit &&
+      isDollhouseClick &&
+      worldClick &&
+      currFloorClick >= 0 &&
+      currFloorClick <= 3 &&
+      hqNoteTargetFloorRef.current !== null &&
+      hitTestDollhouseHqNote(worldClick.worldX, worldClick.worldY)
+    ) {
+      studioAudio.playTone('click');
+      onIdleSelectRef.current?.(null);
+      onRequestFloorRef.current?.(hqNoteTargetFloorRef.current);
+      return;
+    }
+
     if (hit && hit.wantLounge && hit.rosterId) {
       const now = Date.now();
       const isExtraFloorClick =
         isDollhouseClick && (currFloorClick === -1 || currFloorClick === 4 || currFloorClick === -2);
+      const isSleepingInDorm =
+        isDollhouseClick && currFloorClick === -2 && Boolean(hit.extraSlot?.isSleeping);
       const wasSlacking = !isExtraFloorClick && hit.antic.phase === 'slacking';
       const caughtKind = hit.antic.slackingKind;
       if (wasSlacking) {
@@ -2573,6 +2787,16 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           targetCrosspetId: hit.appearance.crosspetId,
           slackingKind: caughtKind,
           message: `🕵️ 抓包！发现 ${hit.name} 正在休息区摸鱼，选择要怎么处置 ta！`,
+        });
+      } else if (isSleepingInDorm) {
+        studioAudio.playTone('click');
+        onAnticTriggeredRef.current?.({
+          kind: 'catch',
+          actorName: hit.name,
+          targetCrosspetId: hit.appearance.crosspetId,
+          slackingKind: 'nap',
+          isDormBed: true,
+          message: '“再睡五分钟，就五分钟……”',
         });
       } else {
         studioAudio.playTone('click');
@@ -2597,6 +2821,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         bubbleText: hit.antic.bubbleText,
         supervisorPreviewName: supPreview?.name ?? null,
         heartTip: Boolean(supPreview?.heartTip),
+        isSleepingInDorm,
       });
     } else if (hit) {
       studioAudio.playTone('click');

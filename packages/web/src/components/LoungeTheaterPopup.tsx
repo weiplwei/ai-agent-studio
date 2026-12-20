@@ -17,6 +17,7 @@ export interface LoungeTheaterScene {
   targetCrosspetId?: CrossPetCharacterId;
   supervisorCrosspetId?: CrossPetCharacterId;
   slackingKind?: SlackingKind;
+  isDormBed?: boolean;
   fallbackPose: CrossPetPose;
   durationMs: number;
   mediaUrl: string | null;
@@ -53,7 +54,7 @@ export const LoungeTheaterPopup: React.FC<LoungeTheaterPopupProps> = ({ scene, o
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
           <span>🎬 休息区小剧场</span>
           <span className="status-badge amber" style={{ fontSize: 10, padding: '1px 7px' }}>
-            {KIND_BADGE[scene.kind]}
+            {scene.isDormBed && scene.kind === 'catch' ? '🛏️ 躲进被窝' : KIND_BADGE[scene.kind]}
           </span>
         </div>
         <button
@@ -93,7 +94,13 @@ export const LoungeTheaterPopup: React.FC<LoungeTheaterPopupProps> = ({ scene, o
               characterId={targetId}
               pose={safeFallbackPose}
               alt={scene.actorName}
-              className={`lounge-theater-sprite ${scene.kind === 'noodle_dance' ? 'theater-dance-bounce' : ''}`}
+              className={`lounge-theater-sprite ${
+                scene.kind === 'noodle_dance'
+                  ? 'theater-dance-bounce'
+                  : scene.isDormBed && scene.kind === 'catch'
+                    ? 'theater-sleep-breathe'
+                    : ''
+              }`}
             />
           </div>
         )}
