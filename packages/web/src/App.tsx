@@ -7,7 +7,9 @@ import {
   type IdleActorSelection,
   type SelectedEntity,
 } from './studio/StudioCanvas.js';
-import type { ClubAttendanceMode } from './studio/dollhouse-scene.js';
+import type { AreaGatherMode, DollhouseArea, DollhouseFloor } from './studio/dollhouse-scene.js';
+import { SOUVENIR_DEFS, earnSouvenir, loadSouvenirs, type SouvenirId } from './studio/souvenirs.js';
+import { SouvenirsModal } from './components/SouvenirsModal.js';
 import { studioAudio } from './studio/audio.js';
 import type { CrossPetPose } from './studio/crosspet-sprites.js';
 import {
@@ -27,7 +29,7 @@ import { CustomizeModal } from './components/CustomizeModal.js';
 import { LoungeTheaterPopup, type LoungeTheaterScene } from './components/LoungeTheaterPopup.js';
 
 export const App: React.FC = () => {
-  const { snapshot, connected, error, mcpState, refresh, apiCall } = useStudioConnection();
+  const { snapshot, connected, error, mcpState, apiCall, queryApi } = useStudioConnection();
   const [selected, setSelected] = useState<SelectedEntity | null>(null);
   const [loungeTarget, setLoungeTarget] = useState<IdleActorSelection | null>(null);
   const [anticCommand, setAnticCommand] = useState<{
@@ -40,14 +42,30 @@ export const App: React.FC = () => {
     kind: ClubCommandKind;
     targetKey?: string;
   } | null>(null);
-  const [clubAttendance, setClubAttendance] = useState<ClubAttendanceMode>('auto');
-  const [loungeStats, setLoungeStats] = useState<LoungeAnticStats>(() => loadLoungeStats());
+  const [clubAttendance, setClubAttendance] = useState<AreaGatherMode>('auto');
+  const [areaCounts, setAreaCounts] = useState<Record<DollhouseArea, number>>({
+    main: 0,
+    roof: 0,
+    club: 0,
+    dorm: 0,
+  });
+  const [grabbingActor, setGrabbingActor] = useState<{
+    actorKey: string;
+    actorName: string;
+    hoverDropFloor: string | null;
+  } | null>(null);
+  const [souvenirs, setSouvenirs] = useState<SouvenirId[]>(() => loadSouvenirs(false));
+  const souvenirsRef = React.useRef<SouvenirId[]>(souvenirs);
+  souvenirsRef.current = souvenirs;
+  const [loungeStats, setLoungeStats] = useState<LoungeAnticStats>(() => loadLoungeStats(false));
+  const loungeStatsRef = React.useRef<LoungeAnticStats>(loungeStats);
+  loungeStatsRef.current = loungeStats;
   const [theaterScene, setTheaterScene] = useState<LoungeTheaterScene | null>(null);
   const theaterSeqRef = React.useRef(0);
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
   const [resetCameraSeq, setResetCameraSeq] = useState(0);
   const [cameraCommand, setCameraCommand] = useState<CameraCommand | null>(null);
-  const [activeFloor, setActiveFloor] = useState<-1 | 0 | 1 | 2 | 3>(0);
+  const [activeFloor, setActiveFloor] = useState<DollhouseFloor>(0);
   const [zoomPct, setZoomPct] = useState(78);
   const [showLegend, setShowLegend] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
@@ -56,7 +74,45 @@ export const App: React.FC = () => {
     setToast(msg);
   };
 
-  const issueCameraCommand = (kind: CameraCommand['kind'], floor?: -1 | 0 | 1 | 2 | 3) => {
+  useEffect(() => {
+    if (!snapshot) return;
+    const nextSouv = loadSouvenirs(snapshot.isDemo);
+    souvenirsRef.current = nextSouv;
+    setSouvenirs(nextSouv);
+    const nextStats = loadLoungeStats(snapshot.isDemo);
+    loungeStatsRef.current = nextStats;
+    setLoungeStats(nextStats);
+  }, [snapshot?.isDemo]);
+
+  const tryEarnSouvenir = (id: SouvenirId): { added: boolean; note: string | null } => {
+    const isDemo = Boolean(snapshot?.isDemo);
+    const res = earnSouvenir(souvenirsRef.current, id, isDemo);
+    if (res.added) {
+      souvenirsRef.current = res.next;
+      setSouvenirs(res.next);
+      return {
+        added: true,
+        note: `📖 点亮纪念章：${res.def.icon} ${res.def.title} (${res.next.length}/${SOUVENIR_DEFS.length})`,
+      };
+    }
+    return { added: false, note: null };
+  };
+
+  const handleEarnSouvenir = (id: SouvenirId) => {
+    const res = tryEarnSouvenir(id);
+    if (res.added && res.note) {
+      showToast(res.note);
+    }
+  };
+
+  const recordStatSafe = (kind: 'catch' | LoungeActionKind) => {
+    const isDemo = Boolean(snapshot?.isDemo);
+    const next = recordLoungeStat(kind, loungeStatsRef.current, isDemo);
+    loungeStatsRef.current = next;
+    setLoungeStats(next);
+  };
+
+  const issueCameraCommand = (kind: CameraCommand['kind'], floor?: DollhouseFloor) => {
     if (kind === 'floor' && floor !== undefined) setActiveFloor(floor);
     if (kind === 'reset') setActiveFloor(0);
     setCameraCommand((prev) => ({ seq: (prev?.seq ?? 0) + 1, kind, floor }));
@@ -112,7 +168,6 @@ export const App: React.FC = () => {
     }
     try {
       await apiCall('/api/settings', { method: 'POST', body: JSON.stringify(patch) });
-      await refresh();
     } catch (err) {
       showToast(err instanceof Error ? err.message : '更新设置失败');
     }
@@ -122,16 +177,17 @@ export const App: React.FC = () => {
     id: string,
     patch: Record<string, unknown>,
     successMsg: string,
-  ) => {
+  ): Promise<boolean> => {
     try {
       await apiCall(`/api/roster/${encodeURIComponent(id)}`, {
         method: 'POST',
         body: JSON.stringify(patch),
       });
-      await refresh();
       showToast(successMsg);
+      return true;
     } catch (err) {
       showToast(err instanceof Error ? err.message : '员工换装或档案更新失败');
+      return false;
     }
   };
 
@@ -163,9 +219,19 @@ export const App: React.FC = () => {
         onIdleSelect={setLoungeTarget}
         onClubEvent={(msg) => showToast(msg)}
         onClubAttendanceChange={setClubAttendance}
+        onAreaCountsChange={setAreaCounts}
+        onGrabbingChange={setGrabbingActor}
+        onOpenModalRequest={(m) => setActiveModal(m)}
+        onEarnSouvenir={handleEarnSouvenir}
         onAnticTriggered={(evt) => {
-          setLoungeStats((prev) => recordLoungeStat(evt.kind, prev));
-          showToast(evt.message);
+          recordStatSafe(evt.kind);
+          let souvenirNote: string | null = null;
+          if (evt.kind === 'bonk') souvenirNote = tryEarnSouvenir('bonk').note;
+          else if (evt.kind === 'whip') souvenirNote = tryEarnSouvenir('whip').note;
+          else if (evt.kind === 'noodle_dance') souvenirNote = tryEarnSouvenir('dance').note;
+          else if (evt.kind === 'coax') souvenirNote = tryEarnSouvenir('coax').note;
+          else if (evt.kind === 'rally') souvenirNote = tryEarnSouvenir('rally').note;
+          showToast(souvenirNote ? `${evt.message} · ${souvenirNote}` : evt.message);
 
           const sceneId = ++theaterSeqRef.current;
           const durationMs = evt.kind === 'whip' ? 6400 : evt.kind === 'coax' || evt.kind === 'catch' ? 4200 : 5200;
@@ -261,20 +327,42 @@ export const App: React.FC = () => {
       )}
 
       {(snapshot.settings.sceneMode ?? 'isometric') === 'dollhouse' && (
-        <nav className="floor-nav-pill" aria-label="浮岛楼层导航">
+        <nav
+          className="floor-nav-pill"
+          aria-label="浮岛楼层导航"
+          data-carrying={Boolean(grabbingActor)}
+        >
           {([
-            [0, '🏛️', '整栋浮岛全览'],
-            [3, '3F', '3F 架构 / HQ / 情报'],
-            [2, '2F', '2F 设计 / 开发 / 文档'],
-            [1, '1F', '1F 测试 / 休息区 / 草坪'],
-            [-1, '🎮', 'B1 潮玩会所（电竞/乒乓/台球/健身）'],
-          ] as Array<[-1 | 0 | 1 | 2 | 3, string, string]>).map(([fl, label, tip]) => (
+            [4, '☁️', 'roof', areaCounts.roof, '星愿天台花园（可拖入空闲员工）'],
+            [0, '🏛️', 'main', areaCounts.main, '整栋浮岛主楼（可拖入空闲员工）'],
+          ] as Array<[DollhouseFloor, string, string, number, string]>).map(([fl, label, dropKey, cnt, tip]) => (
             <button
               key={fl}
               type="button"
+              data-drop-floor={dropKey}
+              data-drop-hover={grabbingActor?.hoverDropFloor === dropKey ? 'true' : undefined}
+              title={tip}
+              className={`cozy-btn ${fl === 0 ? (activeFloor >= 0 && activeFloor <= 3 ? 'primary' : '') : activeFloor === fl ? 'primary' : ''}`}
+              style={{ padding: '5px 8px', justifyContent: 'center' }}
+              onClick={() => issueCameraCommand('floor', fl)}
+            >
+              {label}
+              <span className="floor-count-badge">{cnt}</span>
+            </button>
+          ))}
+          {activeFloor >= 0 && activeFloor <= 3 && ([
+            [3, '3F', '3F 架构 / HQ / 情报'],
+            [2, '2F', '2F 设计 / 开发 / 文档'],
+            [1, '1F', '1F 测试 / 休息区 / 草坪'],
+          ] as Array<[DollhouseFloor, string, string]>).map(([fl, label, tip]) => (
+            <button
+              key={fl}
+              type="button"
+              data-drop-floor={String(fl)}
+              data-drop-hover={grabbingActor?.hoverDropFloor === String(fl) ? 'true' : undefined}
               title={tip}
               className={`cozy-btn ${activeFloor === fl ? 'primary' : ''}`}
-              style={{ padding: '5px 8px', justifyContent: 'center' }}
+              style={{ padding: '4px 7px', justifyContent: 'center', fontSize: 10.5 }}
               onClick={() => issueCameraCommand('floor', fl)}
             >
               {label}
@@ -282,8 +370,30 @@ export const App: React.FC = () => {
           ))}
           <button
             type="button"
+            data-drop-floor="club"
+            data-drop-hover={grabbingActor?.hoverDropFloor === 'club' ? 'true' : undefined}
+            title="B1 潮玩会所（电竞/乒乓/台球/健身 · 可拖入空闲员工）"
+            className={`cozy-btn ${activeFloor === -1 ? 'primary' : ''}`}
+            style={{ padding: '5px 8px', justifyContent: 'center' }}
+            onClick={() => issueCameraCommand('floor', -1)}
+          >
+            🎮<span className="floor-count-badge">{areaCounts.club}</span>
+          </button>
+          <button
+            type="button"
+            data-drop-floor="dorm"
+            data-drop-hover={grabbingActor?.hoverDropFloor === 'dorm' ? 'true' : undefined}
+            title="B2 星梦宿舍（午睡床铺/试衣镜/纪念柜 · 可拖入空闲员工）"
+            className={`cozy-btn ${activeFloor === -2 ? 'primary' : ''}`}
+            style={{ padding: '5px 8px', justifyContent: 'center' }}
+            onClick={() => issueCameraCommand('floor', -2)}
+          >
+            🛏️<span className="floor-count-badge">{areaCounts.dorm}</span>
+          </button>
+          <button
+            type="button"
             title="一键呼叫全部空闲员工来 B1 潮玩会所团建！"
-            className={`cozy-btn ${clubAttendance === 'all' && activeFloor === -1 ? 'coral' : ''}`}
+            className={`cozy-btn ${clubAttendance === 'club' && activeFloor === -1 ? 'coral' : ''}`}
             style={{ padding: '5px 8px', justifyContent: 'center' }}
             onClick={callAllToClub}
           >
@@ -321,9 +431,13 @@ export const App: React.FC = () => {
           <span className="lounge-target-pill">
             {(snapshot.settings.sceneMode ?? 'isometric') === 'dollhouse' && activeFloor === -1
               ? '🎮 潮玩对局：'
-              : loungeTarget.phase === 'slacking'
-                ? '🐟 抓到摸鱼：'
-                : '🧋 休息待命：'}
+              : (snapshot.settings.sceneMode ?? 'isometric') === 'dollhouse' && activeFloor === 4
+                ? '☁️ 天台休闲：'
+                : (snapshot.settings.sceneMode ?? 'isometric') === 'dollhouse' && activeFloor === -2
+                  ? '🛏️ 宿舍休憩：'
+                  : loungeTarget.phase === 'slacking'
+                    ? '🐟 抓到摸鱼：'
+                    : '🧋 休息待命：'}
             <strong>{loungeTarget.name}</strong>
           </span>
           {(snapshot.settings.sceneMode ?? 'isometric') === 'dollhouse' && activeFloor === -1 ? (
@@ -341,6 +455,41 @@ export const App: React.FC = () => {
                 onClick={() => triggerClubAction('rematch')}
               >
                 🎲 换对手开新局
+              </button>
+            </>
+          ) : (snapshot.settings.sceneMode ?? 'isometric') === 'dollhouse' &&
+            (activeFloor === 4 || activeFloor === -2) ? (
+            <>
+              <button
+                type="button"
+                className="cozy-btn coral"
+                onClick={() => {
+                  studioAudio.playTone('coax');
+                  recordStatSafe('coax');
+                  const souv = tryEarnSouvenir('coax');
+                  const baseMsg =
+                    activeFloor === -2
+                      ? `💗 轻拍哄睡了 ${loungeTarget.name}，祝 ta 好梦～`
+                      : `💗 摸摸夸夸了 ${loungeTarget.name}，元气满满！`;
+                  showToast(souv.note ? `${baseMsg} · ${souv.note}` : baseMsg);
+                }}
+              >
+                {activeFloor === -2 ? '💗 轻拍哄睡' : '💗 摸头夸夸'}
+              </button>
+              {activeFloor === -2 && (
+                <button type="button" className="cozy-btn" onClick={() => setActiveModal('customize')}>
+                  👗 打开衣橱
+                </button>
+              )}
+              <button
+                type="button"
+                className="cozy-btn"
+                onClick={() => {
+                  triggerClubAction('send_actor_main', loungeTarget.key);
+                  setLoungeTarget(null);
+                }}
+              >
+                🏛️ 送回主楼
               </button>
             </>
           ) : (
@@ -411,7 +560,7 @@ export const App: React.FC = () => {
             </span>
             <button
               type="button"
-              className={`cozy-btn ${clubAttendance === 'all' ? 'primary' : 'coral'}`}
+              className={`cozy-btn ${clubAttendance === 'club' ? 'primary' : 'coral'}`}
               onClick={() => triggerClubAction('call_all')}
             >
               🎉 全员来B1玩
@@ -430,7 +579,7 @@ export const App: React.FC = () => {
             >
               🎲 换对手开新局
             </button>
-            {clubAttendance !== 'empty' && (
+            {clubAttendance !== 'empty_club' && (
               <button
                 type="button"
                 className="cozy-btn"
@@ -445,7 +594,7 @@ export const App: React.FC = () => {
                 className="cozy-btn"
                 onClick={() => triggerClubAction('auto_flow')}
               >
-                🔄 自由轮换
+                🔄 自由活动
               </button>
             )}
             {snapshot.metrics.activeAgentsCount > 0 && (
@@ -467,9 +616,102 @@ export const App: React.FC = () => {
           </div>
         )}
 
+      {!loungeTarget &&
+        !selected &&
+        (snapshot.settings.sceneMode ?? 'isometric') === 'dollhouse' &&
+        activeFloor === 4 && (
+          <div className="lounge-action-bar" role="toolbar" aria-label="星愿天台花园互动">
+            <span className="lounge-target-pill">
+              ☁️ <strong>星愿天台花园</strong>（纯本地休闲 · 0 Token）
+            </span>
+            <button
+              type="button"
+              className={`cozy-btn ${clubAttendance === 'roof' ? 'primary' : 'coral'}`}
+              onClick={() => triggerClubAction('call_roof')}
+            >
+              ☀️ 屋顶派对（全员集合）
+            </button>
+            {clubAttendance !== 'auto' && (
+              <button type="button" className="cozy-btn" onClick={() => triggerClubAction('auto_flow')}>
+                🔄 自由活动
+              </button>
+            )}
+            {snapshot.metrics.activeAgentsCount > 0 && (
+              <button
+                type="button"
+                className="cozy-btn primary"
+                onClick={() => issueCameraCommand('floor', 0)}
+              >
+                🟢 主楼 {snapshot.metrics.activeAgentsCount} 人真实工作中 · 查看
+              </button>
+            )}
+            <button type="button" className="cozy-btn" onClick={() => issueCameraCommand('floor', 0)}>
+              🏛️ 回主楼
+            </button>
+          </div>
+        )}
+
+      {!loungeTarget &&
+        !selected &&
+        (snapshot.settings.sceneMode ?? 'isometric') === 'dollhouse' &&
+        activeFloor === -2 && (
+          <div className="lounge-action-bar" role="toolbar" aria-label="B2 星梦宿舍互动">
+            <span className="lounge-target-pill">
+              🛏️ <strong>B2 星梦宿舍</strong>（纯本地休憩 · 0 Token）
+            </span>
+            <button
+              type="button"
+              className={`cozy-btn ${clubAttendance === 'dorm' ? 'primary' : 'coral'}`}
+              onClick={() => triggerClubAction('call_dorm')}
+            >
+              💤 集体午休（全员来睡）
+            </button>
+            <button type="button" className="cozy-btn" onClick={() => setActiveModal('customize')}>
+              👗 试衣镜衣橱
+            </button>
+            <button type="button" className="cozy-btn" onClick={() => setActiveModal('souvenirs')}>
+              📖 浮岛纪念册 ({souvenirs.length}/{SOUVENIR_DEFS.length})
+            </button>
+            {clubAttendance !== 'auto' && (
+              <button type="button" className="cozy-btn" onClick={() => triggerClubAction('auto_flow')}>
+                🔄 自由活动
+              </button>
+            )}
+            {snapshot.metrics.activeAgentsCount > 0 && (
+              <button
+                type="button"
+                className="cozy-btn primary"
+                onClick={() => issueCameraCommand('floor', 0)}
+              >
+                🟢 主楼 {snapshot.metrics.activeAgentsCount} 人真实工作中 · 查看
+              </button>
+            )}
+            <button type="button" className="cozy-btn" onClick={() => issueCameraCommand('floor', 0)}>
+              🏛️ 回主楼
+            </button>
+          </div>
+        )}
+
+      {!loungeTarget &&
+        !selected &&
+        (snapshot.settings.sceneMode ?? 'isometric') === 'dollhouse' &&
+        activeFloor >= 0 &&
+        activeFloor <= 3 &&
+        clubAttendance !== 'auto' && (
+          <div className="lounge-action-bar" role="toolbar" aria-label="集结状态提示">
+            <span className="lounge-target-pill">
+              {clubAttendance === 'main' ? '🏛️ 全员主楼待命中' : '✨ 当前已手动召集到其他楼层'}
+            </span>
+            <button type="button" className="cozy-btn" onClick={() => triggerClubAction('auto_flow')}>
+              🔄 恢复自由活动
+            </button>
+          </div>
+        )}
+
       <BottomDock
         activeModal={activeModal}
         attentionCount={snapshot.metrics.attentionRequiredCount}
+        souvenirCount={souvenirs.length}
         isDemo={snapshot.isDemo}
         onOpenModal={setActiveModal}
         onResetCamera={() => {
@@ -506,7 +748,8 @@ export const App: React.FC = () => {
           mcpState={mcpState}
           onClose={() => setActiveModal(null)}
           onCreateTask={async (payload) => {
-            await apiCall('/api/tasks', { method: 'POST', body: JSON.stringify(payload) });
+            const res = await apiCall('/api/tasks', { method: 'POST', body: JSON.stringify(payload) });
+            return res?.task?.id ?? null;
           }}
           onDispatchTask={async (taskId) => {
             try {
@@ -530,6 +773,7 @@ export const App: React.FC = () => {
       {activeModal === 'monitor' && (
         <ProjectMonitorDrawer
           snapshot={snapshot}
+          queryApi={queryApi}
           onClose={() => setActiveModal(null)}
           onCreateProject={async (payload) => {
             await apiCall('/api/projects', { method: 'POST', body: JSON.stringify(payload) });
@@ -552,10 +796,21 @@ export const App: React.FC = () => {
           mode={activeModal}
           snapshot={snapshot}
           loungeStats={loungeStats}
+          souvenirCount={souvenirs.length}
+          queryApi={queryApi}
           onClose={() => setActiveModal(null)}
+          onOpenSouvenirs={() => setActiveModal('souvenirs')}
           onUpdateSettings={handleUpdateSettings}
           onCustomizeRoster={(id, patch) => handleCustomizeRoster(id, patch, '员工服饰已更新')}
           onSelectEmployee={(rosterId, boundAgentId) => setSelected({ rosterId, agentId: boundAgentId })}
+        />
+      )}
+
+      {activeModal === 'souvenirs' && (
+        <SouvenirsModal
+          earnedIds={souvenirs}
+          isDemo={snapshot.isDemo}
+          onClose={() => setActiveModal(null)}
         />
       )}
 

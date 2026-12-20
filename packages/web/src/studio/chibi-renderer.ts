@@ -105,46 +105,69 @@ export function renderChibiCharacter(ctx: CanvasRenderingContext2D, p: ChibiDraw
     }
   }
 
+  const club = !grab ? p.clubMotion ?? null : null;
   const bounce = reducedMotion
     ? 0
-    : isWalking
-      ? Math.abs(Math.sin(nowMs * 0.015)) * -4.5
-      : workState === 'coding' || workState === 'testing'
-        ? Math.sin(nowMs * 0.02) * 1.2
-        : Math.sin(nowMs * 0.004) * 1;
+    : club
+      ? club.offsetY
+      : isWalking
+        ? Math.abs(Math.sin(nowMs * 0.015)) * -4.5
+        : workState === 'coding' || workState === 'testing'
+          ? Math.sin(nowMs * 0.02) * 1.2
+          : Math.sin(nowMs * 0.004) * 1;
 
+  const drawX = x + (club ? club.offsetX : 0);
   const cy = y + bounce - (grab?.liftPx ?? 0);
+  const headY = cy - 23;
 
   ctx.save();
 
-  // Floor ring: glowing sage for real live agents, subtle outline for selected
+  // Floor ring: glowing sage for real live workers, subtle outline for selected
   if (isSelected) {
     ctx.strokeStyle = '#E07A5F';
     ctx.lineWidth = 2.5;
     ctx.beginPath();
-    ctx.ellipse(x, y + 8, 17, 8.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(drawX, y + 8, 17, 8.5, 0, 0, Math.PI * 2);
     ctx.stroke();
   }
   if (isLiveBound) {
     ctx.strokeStyle = p.isDemo ? '#E9A83B' : '#4EA885';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.ellipse(x, y + 8, 14, 7, 0, 0, Math.PI * 2);
+    ctx.ellipse(drawX, y + 8, 14, 7, 0, 0, Math.PI * 2);
     ctx.stroke();
   }
 
-  // Soft shadow
-  ctx.fillStyle = 'rgba(61, 44, 33, 0.22)';
-  ctx.beginPath();
-  ctx.ellipse(x, y + 8, 11, 5.5, 0, 0, Math.PI * 2);
-  ctx.fill();
+  // Soft shadow (hidden on beds/swings/chairs)
+  if (!club?.hideShadow) {
+    ctx.fillStyle = 'rgba(61, 44, 33, 0.22)';
+    ctx.beginPath();
+    ctx.ellipse(drawX, y + 8, 11, 5.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.save();
+  if (club?.seatedClipY !== undefined) {
+    ctx.beginPath();
+    ctx.rect(drawX - 40, y - 90, 80, club.seatedClipY - (y - 90));
+    ctx.clip();
+  }
+  if (grab) {
+    ctx.translate(drawX, cy - 18);
+    ctx.rotate(grab.swingRad);
+    ctx.translate(-drawX, -(cy - 18));
+  } else if (club && club.tiltRad !== 0) {
+    ctx.translate(drawX, y + 8 + bounce);
+    ctx.rotate(club.tiltRad);
+    ctx.translate(-drawX, -(y + 8 + bounce));
+  }
 
   // Chibi shoes / walking feet
   const stepOffset = isWalking && !reducedMotion ? Math.sin(nowMs * 0.018) * 3 : 0;
   ctx.fillStyle = '#4A3525';
   ctx.beginPath();
-  ctx.ellipse(x - 4, cy + 6 + stepOffset, 3.5, 2.2, 0, 0, Math.PI * 2);
-  ctx.ellipse(x + 4, cy + 6 - stepOffset, 3.5, 2.2, 0, 0, Math.PI * 2);
+  ctx.ellipse(drawX - 4, cy + 6 + stepOffset, 3.5, 2.2, 0, 0, Math.PI * 2);
+  ctx.ellipse(drawX + 4, cy + 6 - stepOffset, 3.5, 2.2, 0, 0, Math.PI * 2);
   ctx.fill();
 
   // Chibi rounded torso (outfit)
@@ -152,7 +175,7 @@ export function renderChibiCharacter(ctx: CanvasRenderingContext2D, p: ChibiDraw
   ctx.strokeStyle = '#3D2C21';
   ctx.lineWidth = 1.6;
   ctx.beginPath();
-  ctx.roundRect(x - 9, cy - 11, 18, 17, 7);
+  ctx.roundRect(drawX - 9, cy - 11, 18, 17, 7);
   ctx.fill();
   ctx.stroke();
 
@@ -160,14 +183,14 @@ export function renderChibiCharacter(ctx: CanvasRenderingContext2D, p: ChibiDraw
   ctx.fillStyle = appearance.accentColor;
   if (appearance.accessory === 'suit_tie') {
     ctx.beginPath();
-    ctx.moveTo(x - 2, cy - 10);
-    ctx.lineTo(x + 2, cy - 10);
-    ctx.lineTo(x, cy - 1);
+    ctx.moveTo(drawX - 2, cy - 10);
+    ctx.lineTo(drawX + 2, cy - 10);
+    ctx.lineTo(drawX, cy - 1);
     ctx.closePath();
     ctx.fill();
   } else {
     ctx.beginPath();
-    ctx.arc(x, cy - 7, 3, 0, Math.PI);
+    ctx.arc(drawX, cy - 7, 3, 0, Math.PI);
     ctx.fill();
   }
 
@@ -180,26 +203,25 @@ export function renderChibiCharacter(ctx: CanvasRenderingContext2D, p: ChibiDraw
   ctx.strokeStyle = '#3D2C21';
   ctx.lineWidth = 1.4;
   ctx.beginPath();
-  ctx.arc(x - 10, cy - 4 + armWave, 3.3, 0, Math.PI * 2);
-  ctx.arc(x + 10, cy - 4 - armWave, 3.3, 0, Math.PI * 2);
+  ctx.arc(drawX - 10, cy - 4 + armWave, 3.3, 0, Math.PI * 2);
+  ctx.arc(drawX + 10, cy - 4 - armWave, 3.3, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
   // Big Q-version Chibi Head (signature big-head cute proportions!)
-  const headY = cy - 23;
   ctx.fillStyle = appearance.skinTone;
   ctx.strokeStyle = '#3D2C21';
   ctx.lineWidth = 1.8;
   ctx.beginPath();
-  ctx.arc(x, headY, 13.5, 0, Math.PI * 2);
+  ctx.arc(drawX, headY, 13.5, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
   // Rosy cheeks
   ctx.fillStyle = 'rgba(242, 132, 130, 0.45)';
   ctx.beginPath();
-  ctx.ellipse(x - 7.5, headY + 3.5, 2.8, 1.8, 0, 0, Math.PI * 2);
-  ctx.ellipse(x + 7.5, headY + 3.5, 2.8, 1.8, 0, 0, Math.PI * 2);
+  ctx.ellipse(drawX - 7.5, headY + 3.5, 2.8, 1.8, 0, 0, Math.PI * 2);
+  ctx.ellipse(drawX + 7.5, headY + 3.5, 2.8, 1.8, 0, 0, Math.PI * 2);
   ctx.fill();
 
   // Expressive eyes (blink asynchronously using per-character phase)
@@ -210,31 +232,31 @@ export function renderChibiCharacter(ctx: CanvasRenderingContext2D, p: ChibiDraw
     ctx.strokeStyle = '#9E2A2B';
     ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.moveTo(x - 6, headY - 1);
-    ctx.lineTo(x - 3, headY + 1.5);
-    ctx.lineTo(x - 6, headY + 4);
-    ctx.moveTo(x + 6, headY - 1);
-    ctx.lineTo(x + 3, headY + 1.5);
-    ctx.lineTo(x + 6, headY + 4);
+    ctx.moveTo(drawX - 6, headY - 1);
+    ctx.lineTo(drawX - 3, headY + 1.5);
+    ctx.lineTo(drawX - 6, headY + 4);
+    ctx.moveTo(drawX + 6, headY - 1);
+    ctx.lineTo(drawX + 3, headY + 1.5);
+    ctx.lineTo(drawX + 6, headY + 4);
     ctx.stroke();
   } else if (isBlinking || (workState === 'idle' && !isLiveBound && Math.floor((nowMs + phase) / 1000) % 9 === 0)) {
     ctx.strokeStyle = '#2B211B';
     ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.moveTo(x - 6.5, headY + 1);
-    ctx.lineTo(x - 2.5, headY + 1);
-    ctx.moveTo(x + 2.5, headY + 1);
-    ctx.lineTo(x + 6.5, headY + 1);
+    ctx.moveTo(drawX - 6.5, headY + 1);
+    ctx.lineTo(drawX - 2.5, headY + 1);
+    ctx.moveTo(drawX + 2.5, headY + 1);
+    ctx.lineTo(drawX + 6.5, headY + 1);
     ctx.stroke();
   } else {
     ctx.beginPath();
-    ctx.arc(x - 4.5, headY + 1, 2.1, 0, Math.PI * 2);
-    ctx.arc(x + 4.5, headY + 1, 2.1, 0, Math.PI * 2);
+    ctx.arc(drawX - 4.5, headY + 1, 2.1, 0, Math.PI * 2);
+    ctx.arc(drawX + 4.5, headY + 1, 2.1, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#fff';
     ctx.beginPath();
-    ctx.arc(x - 5.1, headY + 0.3, 0.8, 0, Math.PI * 2);
-    ctx.arc(x + 3.9, headY + 0.3, 0.8, 0, Math.PI * 2);
+    ctx.arc(drawX - 5.1, headY + 0.3, 0.8, 0, Math.PI * 2);
+    ctx.arc(drawX + 3.9, headY + 0.3, 0.8, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -242,7 +264,7 @@ export function renderChibiCharacter(ctx: CanvasRenderingContext2D, p: ChibiDraw
   ctx.strokeStyle = '#5C4330';
   ctx.lineWidth = 1.3;
   ctx.beginPath();
-  ctx.arc(x, headY + 4.2, 2.5, 0.15 * Math.PI, 0.85 * Math.PI);
+  ctx.arc(drawX, headY + 4.2, 2.5, 0.15 * Math.PI, 0.85 * Math.PI);
   ctx.stroke();
 
   // Hair styles
@@ -250,27 +272,27 @@ export function renderChibiCharacter(ctx: CanvasRenderingContext2D, p: ChibiDraw
   ctx.strokeStyle = '#2D1E16';
   ctx.lineWidth = 1.3;
   ctx.beginPath();
-  ctx.arc(x, headY - 3, 13.8, Math.PI * 0.92, Math.PI * 2.08);
+  ctx.arc(drawX, headY - 3, 13.8, Math.PI * 0.92, Math.PI * 2.08);
   ctx.fill();
   ctx.stroke();
 
   if (appearance.hairStyle === 'bun') {
     ctx.beginPath();
-    ctx.arc(x, headY - 17, 5.2, 0, Math.PI * 2);
+    ctx.arc(drawX, headY - 17, 5.2, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
   } else if (appearance.hairStyle === 'ponytail') {
     ctx.beginPath();
-    ctx.ellipse(x + 12, headY - 4, 4, 7, 0.4, 0, Math.PI * 2);
+    ctx.ellipse(drawX + 12, headY - 4, 4, 7, 0.4, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
   } else if (appearance.hairStyle === 'spiky') {
     ctx.beginPath();
-    ctx.moveTo(x - 6, headY - 14);
-    ctx.lineTo(x - 2, headY - 21);
-    ctx.lineTo(x + 2, headY - 15);
-    ctx.lineTo(x + 6, headY - 20);
-    ctx.lineTo(x + 8, headY - 13);
+    ctx.moveTo(drawX - 6, headY - 14);
+    ctx.lineTo(drawX - 2, headY - 21);
+    ctx.lineTo(drawX + 2, headY - 15);
+    ctx.lineTo(drawX + 6, headY - 20);
+    ctx.lineTo(drawX + 8, headY - 13);
     ctx.closePath();
     ctx.fill();
   }
@@ -279,42 +301,43 @@ export function renderChibiCharacter(ctx: CanvasRenderingContext2D, p: ChibiDraw
   if (appearance.accessory === 'glasses_blueprint' || appearance.accessory === 'satchel_glasses') {
     ctx.strokeStyle = '#3D2C21';
     ctx.lineWidth = 1.3;
-    ctx.strokeRect(x - 7.5, headY - 1.5, 5.5, 4.5);
-    ctx.strokeRect(x + 2, headY - 1.5, 5.5, 4.5);
+    ctx.strokeRect(drawX - 7.5, headY - 1.5, 5.5, 4.5);
+    ctx.strokeRect(drawX + 2, headY - 1.5, 5.5, 4.5);
     ctx.beginPath();
-    ctx.moveTo(x - 2, headY + 0.5);
-    ctx.lineTo(x + 2, headY + 0.5);
+    ctx.moveTo(drawX - 2, headY + 0.5);
+    ctx.lineTo(drawX + 2, headY + 0.5);
     ctx.stroke();
   } else if (appearance.accessory === 'hoodie_headphones') {
     ctx.strokeStyle = '#E07A5F';
     ctx.lineWidth = 2.4;
     ctx.beginPath();
-    ctx.arc(x, headY - 1, 14.5, Math.PI * 1.05, Math.PI * 1.95);
+    ctx.arc(drawX, headY - 1, 14.5, Math.PI * 1.05, Math.PI * 1.95);
     ctx.stroke();
     ctx.fillStyle = '#3D405B';
-    ctx.fillRect(x - 16, headY - 4, 3.5, 8);
-    ctx.fillRect(x + 12.5, headY - 4, 3.5, 8);
+    ctx.fillRect(drawX - 16, headY - 4, 3.5, 8);
+    ctx.fillRect(drawX + 12.5, headY - 4, 3.5, 8);
   } else if (appearance.accessory === 'beret_brush') {
     ctx.fillStyle = '#E2849B';
     ctx.beginPath();
-    ctx.ellipse(x + 2, headY - 15, 11, 4.5, -0.15, 0, Math.PI * 2);
+    ctx.ellipse(drawX + 2, headY - 15, 11, 4.5, -0.15, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
   } else if (appearance.accessory === 'toolkit_visor') {
     ctx.fillStyle = '#F4A261';
-    ctx.fillRect(x - 10, headY - 12, 20, 4);
+    ctx.fillRect(drawX - 10, headY - 12, 20, 4);
   } else if (appearance.accessory === 'magnifier') {
     ctx.strokeStyle = '#4A7C9B';
     ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.arc(x + 13, cy - 6, 4.2, 0, Math.PI * 2);
+    ctx.arc(drawX + 13, cy - 6, 4.2, 0, Math.PI * 2);
     ctx.stroke();
   }
+  ctx.restore();
 
   if (activeAntic?.phase === 'slacking' && activeAntic.slackingKind === 'noodle_dance') {
     renderNoodleCupCostume(
       ctx,
-      x,
+      drawX,
       y,
       nowMs,
       activeAntic.noodleVariant ?? 'seafood',
@@ -323,8 +346,8 @@ export function renderChibiCharacter(ctx: CanvasRenderingContext2D, p: ChibiDraw
   }
 
   if (!p.skipOverlay) {
-    renderOverheadBadge(ctx, x, headY - 24, workState, isLiveBound, nowMs, reducedMotion, p.stepProgress);
-    renderNamePill(ctx, x, y, p.name, isLiveBound, isSelected, p.isTopExecutive);
+    renderOverheadBadge(ctx, drawX, headY - 24, workState, isLiveBound, nowMs, reducedMotion, p.stepProgress);
+    renderNamePill(ctx, drawX, y, p.name, isLiveBound, isSelected, p.isTopExecutive);
   }
   ctx.restore();
 }
@@ -351,7 +374,24 @@ export function renderCharacterOverlay(
   const grab = p.grabState?.active ? p.grabState : null;
   const club = !grab ? p.clubMotion ?? null : null;
   const spriteH = club?.spriteHeight ?? p.spriteHeight ?? CROSSPET_SPRITE_HEIGHT;
-  const isCrossPet = avatarStyle === 'crosspet' && Boolean(getCrossPetImage(p.appearance.crosspetId ?? 'doubao', 'idle'));
+  const charId = p.appearance.crosspetId ?? 'doubao';
+  const basePose = resolveCrossPetPose(
+    workState,
+    isWalking,
+    isLiveBound,
+    nowMs,
+    reducedMotion,
+    charId,
+    phaseOffsetMs,
+  );
+  const resolvedPose = grab
+    ? resolveSafePoseForCharacter(charId, grab.dizzy ? 'dizzy' : 'float')
+    : activeAntic
+      ? resolveSafePoseForCharacter(charId, activeAntic.poseOverride)
+      : club
+        ? resolveSafePoseForCharacter(charId, club.poseOverride)
+        : basePose;
+  const isCrossPet = avatarStyle === 'crosspet' && Boolean(getCrossPetImage(charId, resolvedPose));
   const bounce = reducedMotion
     ? 0
     : club
@@ -377,11 +417,12 @@ export function renderCharacterOverlay(
     !reducedMotion &&
     Math.floor((nowMs + phaseOffsetMs) / 1600) % 12 === 11;
   const isAnticNap = !grab && activeAntic?.phase === 'slacking' && activeAntic.slackingKind === 'nap' && !activeAntic.isHoverPeek;
+  const isDormNap = !grab && club?.poseOverride === 'sleeping';
 
-  if ((isPassiveNap || isAnticNap) && !reducedMotion) {
+  if ((isPassiveNap || isAnticNap || isDormNap) && !reducedMotion) {
     const zFloat = ((nowMs + phaseOffsetMs) * 0.02) % 14;
     ctx.font = '700 10px sans-serif';
-    ctx.fillStyle = 'rgba(92, 118, 141, 0.85)';
+    ctx.fillStyle = isDormNap ? 'rgba(104, 86, 168, 0.92)' : 'rgba(92, 118, 141, 0.85)';
     ctx.fillText('Zzz', cx + 15, y - spriteH + 12 - zFloat);
   }
 
@@ -465,8 +506,8 @@ function renderCrossPetSprite(
 
   ctx.save();
 
-  // Floor rings: soft glowing aura + crisp ring for real live workers
-  if (p.isTopExecutive) {
+  // Floor rings: soft glowing aura + crisp ring for real live workers (hide on beds/swings/chairs)
+  if (p.isTopExecutive && !club?.hideShadow) {
     ctx.strokeStyle = '#E9A83B';
     ctx.lineWidth = 2.2;
     ctx.beginPath();

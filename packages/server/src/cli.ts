@@ -1,4 +1,5 @@
 import { bootStudioServer, HostLivenessGuard } from './index.js';
+import { loadConfig } from './config.js';
 
 const hostBound = process.argv.includes('--host-bound') || process.env.STUDIO_HOST_BOUND === '1';
 
@@ -52,8 +53,9 @@ bootStudioServer({ hostBound })
     if (err?.code === 'EADDRINUSE') {
       // Another Studio instance already owns the port; check health and exit cleanly if healthy
       try {
-        const port = process.env.STUDIO_PORT || '4318';
-        const resp = await fetch(`http://127.0.0.1:${port}/api/health`);
+        const cfg = loadConfig();
+        const probeHost = cfg.host === '0.0.0.0' || cfg.host === '::' ? '127.0.0.1' : cfg.host;
+        const resp = await fetch(`http://${probeHost}:${cfg.port}/api/health`);
         if (resp.ok) {
           process.exit(0);
         }

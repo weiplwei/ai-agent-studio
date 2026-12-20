@@ -1,10 +1,12 @@
 import React from 'react';
+import { SOUVENIR_DEFS } from '../studio/souvenirs.js';
 
-export type ActiveModal = 'boss' | 'monitor' | 'customize' | 'achievements' | null;
+export type ActiveModal = 'boss' | 'monitor' | 'customize' | 'achievements' | 'souvenirs' | null;
 
 interface BottomDockProps {
   activeModal: ActiveModal;
   attentionCount: number;
+  souvenirCount?: number;
   isDemo: boolean;
   onOpenModal: (m: ActiveModal) => void;
   onResetCamera: () => void;
@@ -15,6 +17,7 @@ interface BottomDockProps {
 export const BottomDock: React.FC<BottomDockProps> = ({
   activeModal,
   attentionCount,
+  souvenirCount,
   isDemo,
   onOpenModal,
   onResetCamera,
@@ -53,6 +56,14 @@ export const BottomDock: React.FC<BottomDockProps> = ({
         onClick={() => onOpenModal(activeModal === 'achievements' ? null : 'achievements')}
       >
         🏆 工作室成就
+      </button>
+
+      <button
+        type="button"
+        className={`cozy-btn ${activeModal === 'souvenirs' ? 'primary' : ''}`}
+        onClick={() => onOpenModal(activeModal === 'souvenirs' ? null : 'souvenirs')}
+      >
+        📖 纪念册{typeof souvenirCount === 'number' ? ` ${souvenirCount}/${SOUVENIR_DEFS.length}` : ''}
       </button>
 
       <button type="button" className="cozy-btn" onClick={onResetCamera}>

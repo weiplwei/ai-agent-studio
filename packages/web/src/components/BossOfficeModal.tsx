@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   DEPARTMENTS,
   recommendModelForTask,
@@ -6,9 +6,28 @@ import {
   type ModelRoutingPolicy,
   type StudioSettings,
   type StudioSnapshot,
+  type StudioTaskStatus,
   type TaskPriority,
 } from '@studio/shared';
 import type { McpBridgeState } from '../hooks/useStudioConnection.js';
+import { useEscapeKey } from '../hooks/useEscapeKey.js';
+
+const STATUS_LABELS: Record<StudioTaskStatus, string> = {
+  queued: '排队中',
+  blocked: '待依赖',
+  running: '执行中',
+  awaiting_approval: '待审批',
+  completed: '已完成',
+  failed: '失败',
+  cancelled: '已取消',
+};
+
+const PRIORITY_LABELS: Record<TaskPriority, string> = {
+  low: '低',
+  normal: '普通',
+  high: '高',
+  urgent: '紧急',
+};
 
 interface BossOfficeModalProps {
   snapshot: StudioSnapshot;
@@ -22,7 +41,7 @@ interface BossOfficeModalProps {
     highRisk: boolean;
     assignedDepartment: DepartmentId;
     dependencies: string[];
-  }) => Promise<void>;
+  }) => Promise<string | null>;
   onDispatchTask: (taskId: string) => Promise<void>;
   onDeleteTask: (taskId: string) => Promise<void>;
   onUpdateSettings: (patch: Partial<StudioSettings>) => Promise<void>;
@@ -48,8 +67,13 @@ export const BossOfficeModal: React.FC<BossOfficeModalProps> = ({
   const [complexity, setComplexity] = useState<'simple' | 'medium' | 'complex'>('medium');
   const [highRisk, setHighRisk] = useState(false);
   const [dept, setDept] = useState<DepartmentId>('hq');
-  const [depIds, setDepIds] = useState<string[]>([]);
   const [routingDraft, setRoutingDraft] = useState<ModelRoutingPolicy>(snapshot.modelRouting);
+
+  useEscapeKey(onClose);
+
+  useEffect(() => {
+    setRoutingDraft(snapshot.modelRouting);
+  }, [snapshot.modelRouting]);
 
   const previewRec = recommendModelForTask(
     { complexity, highRisk, assignedDepartment: dept, retryCount: 0, priority },
@@ -74,27 +98,34 @@ export const BossOfficeModal: React.FC<BossOfficeModalProps> = ({
       onToast(res.error || '发送失败');
       return;
     }
-    await onCreateTask({
-      title: title.trim(),
-      prompt: prompt.trim(),
-      priority,
-      complexity,
-      highRisk,
-      assignedDepartment: dept,
-      dependencies: depIds,
-    });
-    setTitle('');
-    setPrompt('');
-    setDepIds([]);
-    setTab('queue');
-    onToast('任务已加入工作室任务队列');
+    try {
+      const createdId = await onCreateTask({
+        title: title.trim(),
+        prompt: prompt.trim(),
+        priority,
+        complexity,
+        highRisk,
+        assignedDepartment: dept,
+        dependencies: [],
+      });
+      setTitle('');
+      setPrompt('');
+      setTab('queue');
+      if (dispatchNow && createdId && snapshot.capabilities.taskDispatch.available) {
+        await onDispatchTask(createdId);
+      } else {
+        onToast('任务已加入工作室任务队列');
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '创建任务失败');
+    }
   };
 
   const pendingApprovals = snapshot.approvals.filter((a) => !a.resolved);
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <section className="modal-card" onClick={(e) => e.stopPropagation()} aria-label="老板办公室">
+      <section className="modal-card" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()} aria-label="老板办公室">
         <div className="panel-header">
           <h3 className="panel-title">💼 老板办公室 · 任务指挥与策略中心</h3>
           <button type="button" className="cozy-btn" onClick={onClose}>
@@ -216,9 +247,17 @@ export const BossOfficeModal: React.FC<BossOfficeModalProps> = ({
                   <button
                     type="button"
                     className="cozy-btn"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(`${title ? title + '\n' : ''}${prompt}`);
-                      onToast('已复制任务提示词，可直接粘贴到 Antigravity 对话框');
+                    onClick={async () => {
+                      const text = `${title ? title + '\n' : ''}${prompt}`;
+                      try {
+                        if (!navigator.clipboard?.writeText) {
+                          throw new Error('Clipboard unavailable');
+                        }
+                        await navigator.clipboard.writeText(text);
+                        onToast('已复制任务提示词，可直接粘贴到 Antigravity 对话框');
+                      } catch {
+                        onToast('当前环境限制自动复制，请手动选中文本框内容复制');
+                      }
                     }}
                   >
                     📋 复制提示词
@@ -240,7 +279,7 @@ export const BossOfficeModal: React.FC<BossOfficeModalProps> = ({
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                       <strong>{task.title}</strong>
                       <span className={`status-badge ${task.status === 'running' ? 'sage' : task.status === 'blocked' ? 'amber' : ''}`}>
-                        {task.status} · {task.priority}
+                        {STATUS_LABELS[task.status] ?? task.status} · {PRIORITY_LABELS[task.priority] ?? task.priority}
                       </span>
                     </div>
                     <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 4 }}>{task.prompt}</div>
@@ -262,7 +301,18 @@ export const BossOfficeModal: React.FC<BossOfficeModalProps> = ({
                       >
                         🚀 派发执行
                       </button>
-                      <button type="button" className="cozy-btn" onClick={() => onDeleteTask(task.id)}>
+                      <button
+                        type="button"
+                        className="cozy-btn"
+                        onClick={async () => {
+                          try {
+                            await onDeleteTask(task.id);
+                            onToast('已移除队列任务');
+                          } catch (err) {
+                            onToast(err instanceof Error ? err.message : '移除任务失败');
+                          }
+                        }}
+                      >
                         🗑️ 移除
                       </button>
                     </div>
@@ -379,8 +429,12 @@ export const BossOfficeModal: React.FC<BossOfficeModalProps> = ({
                   type="button"
                   className="cozy-btn primary"
                   onClick={async () => {
-                    await onUpdateRouting(routingDraft);
-                    onToast('模型分工策略已保存');
+                    try {
+                      await onUpdateRouting(routingDraft);
+                      onToast('模型分工策略已保存');
+                    } catch (err) {
+                      onToast(err instanceof Error ? err.message : '保存模型策略失败');
+                    }
                   }}
                 >
                   💾 保存模型路由策略

@@ -1,4 +1,4 @@
-import { resolveCrossPetBaseUrl } from './crosspet-sprites.js';
+import { resolveApiBase, resolveLoopbackFallbackOrigin } from './api-base.js';
 
 export type PetId =
   | 'shiba'
@@ -20,6 +20,8 @@ export interface StudioPetDef {
   happyLines: string[];
   mainPos: { baseX: number; baseY: number; patrolX: number; speed: number; height: number; phase: number };
   clubPos?: { baseX: number; baseY: number; patrolX: number; speed: number; height: number; phase: number };
+  roofPos?: { baseX: number; baseY: number; patrolX: number; speed: number; height: number; phase: number };
+  dormPos?: { baseX: number; baseY: number; patrolX: number; speed: number; height: number; phase: number };
   isoTile: { tx: number; ty: number; patrolTx: number; phase: number };
 }
 
@@ -31,6 +33,7 @@ export const STUDIO_PETS: StudioPetDef[] = [
     accent: '#E07A5F',
     happyLines: ['汪！Mochi 最喜欢老板摸头啦 ❤️', '尾巴摇成螺旋桨~ 🐾', '嗷呜！今天也元气满满！'],
     mainPos: { baseX: -108, baseY: 412, patrolX: 20, speed: 0.00085, height: 40, phase: 0.2 },
+    roofPos: { baseX: -48, baseY: 306, patrolX: 18, speed: 0.00082, height: 38, phase: 0.2 },
     isoTile: { tx: 13.8, ty: 28.8, patrolTx: 0.75, phase: 0.2 },
   },
   {
@@ -40,6 +43,7 @@ export const STUDIO_PETS: StudioPetDef[] = [
     accent: '#5B8FB9',
     happyLines: ['呜嗷~ 二哈请求老板贴贴！', '虽然眼神清澈但是超乖的！🐾', '拆家是不可能拆家的汪！'],
     mainPos: { baseX: 168, baseY: 414, patrolX: 18, speed: 0.00095, height: 42, phase: 1.9 },
+    roofPos: { baseX: 282, baseY: 306, patrolX: 16, speed: 0.00092, height: 40, phase: 1.9 },
     isoTile: { tx: 16.5, ty: 29.2, patrolTx: 0.85, phase: 1.9 },
   },
   {
@@ -50,6 +54,7 @@ export const STUDIO_PETS: StudioPetDef[] = [
     happyLines: ['金毛贴贴！蹭蹭老板～ ☀️', '叼来一颗小太阳送给你！', '汪汪！大家辛苦啦～'],
     mainPos: { baseX: -48, baseY: 342, patrolX: 10, speed: 0.0007, height: 40, phase: 3.1 },
     clubPos: { baseX: 270, baseY: 356, patrolX: 22, speed: 0.0008, height: 38, phase: 3.1 },
+    dormPos: { baseX: -28, baseY: 338, patrolX: 16, speed: 0.00072, height: 38, phase: 3.1 },
     isoTile: { tx: 12.2, ty: 26.8, patrolTx: 0.65, phase: 3.1 },
   },
   {
@@ -60,6 +65,7 @@ export const STUDIO_PETS: StudioPetDef[] = [
     happyLines: ['喵呜~ 呼噜呼噜… 🎀', '蹭蹭老板手指，超粘人～', '蓝眼睛闪闪发光！✨'],
     mainPos: { baseX: 256, baseY: 146, patrolX: 8, speed: 0.00065, height: 36, phase: 4.5 },
     clubPos: { baseX: -274, baseY: -8, patrolX: 16, speed: 0.0007, height: 36, phase: 4.5 },
+    dormPos: { baseX: 44, baseY: 338, patrolX: 14, speed: 0.00062, height: 36, phase: 4.5 },
     isoTile: { tx: 15.2, ty: 26.4, patrolTx: 0.55, phase: 4.5 },
   },
   {
@@ -70,6 +76,7 @@ export const STUDIO_PETS: StudioPetDef[] = [
     defaultFacingRight: true,
     happyLines: ['喵~ 三花铃铛叮铃铃响！🔔', '咕噜咕噜，蹭蹭老板手心 ❤️', '今天也在架构室监工喵！'],
     mainPos: { baseX: -274, baseY: -46, patrolX: 14, speed: 0.00072, height: 36, phase: 0.9 },
+    roofPos: { baseX: -504, baseY: 298, patrolX: 18, speed: 0.0007, height: 36, phase: 0.9 },
     isoTile: { tx: 11.4, ty: 28.4, patrolTx: 0.55, phase: 0.9 },
   },
   {
@@ -80,6 +87,7 @@ export const STUDIO_PETS: StudioPetDef[] = [
     defaultFacingRight: false,
     happyLines: ['喵呜… 蝴蝶结歪了吗？🎀', '本喵只是毛蓬，不是胖！', '老板摸摸圆脸蛋～ 🐾'],
     mainPos: { baseX: -282, baseY: 148, patrolX: 12, speed: 0.00055, height: 37, phase: 2.6 },
+    dormPos: { baseX: -392, baseY: 338, patrolX: 14, speed: 0.00058, height: 37, phase: 2.6 },
     isoTile: { tx: 17.4, ty: 27.2, patrolTx: 0.45, phase: 2.6 },
   },
   {
@@ -91,6 +99,7 @@ export const STUDIO_PETS: StudioPetDef[] = [
     happyLines: ['大橘为重！老板有小鱼干吗？🐟', '喵哈哈！绿围巾最帅气啦～', '摸一下就原谅你没带罐头！❤️'],
     mainPos: { baseX: 152, baseY: 146, patrolX: 10, speed: 0.00078, height: 37, phase: 5.1 },
     clubPos: { baseX: -356, baseY: 356, patrolX: 16, speed: 0.00072, height: 36, phase: 1.4 },
+    dormPos: { baseX: 432, baseY: 338, patrolX: 14, speed: 0.0007, height: 36, phase: 1.4 },
     isoTile: { tx: 14.0, ty: 25.6, patrolTx: 0.6, phase: 5.1 },
   },
   {
@@ -102,6 +111,7 @@ export const STUDIO_PETS: StudioPetDef[] = [
     happyLines: ['嘎嘎！机房空调好凉快呀～ ❄️', '摇摇摆摆来给老板加油！🧣', '红围巾暖呼呼的！✨'],
     mainPos: { baseX: 274, baseY: 346, patrolX: 14, speed: 0.00088, height: 38, phase: 3.8 },
     clubPos: { baseX: 290, baseY: -12, patrolX: 14, speed: 0.00085, height: 36, phase: 3.8 },
+    roofPos: { baseX: 488, baseY: 298, patrolX: 16, speed: 0.00084, height: 38, phase: 3.8 },
     isoTile: { tx: 17.8, ty: 28.8, patrolTx: 0.5, phase: 3.8 },
   },
 ];
@@ -145,16 +155,17 @@ export function getPetSpriteImage(petId: PetId): HTMLImageElement | null {
   if (!img) {
     img = new Image();
     petStatus.set(petId, 'loading');
-    const base = resolveCrossPetBaseUrl();
+    const base = resolveApiBase();
+    const loopbackOrigin = resolveLoopbackFallbackOrigin();
     const primaryUrl = `${base}/sprites/pets/${petId}.webp`;
     img.onload = () => {
       petStatus.set(petId, 'ok');
     };
     img.onerror = () => {
-      if (!retriedLoopback.has(petId) && !primaryUrl.startsWith('http://127.0.0.1:4318')) {
+      if (!retriedLoopback.has(petId) && !primaryUrl.startsWith(loopbackOrigin)) {
         retriedLoopback.add(petId);
         petStatus.set(petId, 'loading');
-        img!.src = `http://127.0.0.1:4318/sprites/pets/${petId}.webp`;
+        img!.src = `${loopbackOrigin}/sprites/pets/${petId}.webp`;
         return;
       }
       if (mcpPetLoader && !retriedMcp.has(petId)) {
@@ -190,13 +201,20 @@ export function pickPetHappyLine(def: StudioPetDef): string {
 }
 
 export function getDollhousePetsState(
-  mode: 'main' | 'club',
+  mode: 'main' | 'club' | 'roof' | 'dorm',
   nowMs: number,
   reducedMotion: boolean,
 ): PetRenderInstance[] {
   const out: PetRenderInstance[] = [];
   for (const def of STUDIO_PETS) {
-    const cfg = mode === 'club' ? def.clubPos : def.mainPos;
+    const cfg =
+      mode === 'club'
+        ? def.clubPos
+        : mode === 'roof'
+          ? def.roofPos
+          : mode === 'dorm'
+            ? def.dormPos
+            : def.mainPos;
     if (!cfg) continue;
     const t = nowMs * cfg.speed + cfg.phase;
     const dx = reducedMotion ? 0 : Math.sin(t) * cfg.patrolX;
@@ -302,7 +320,7 @@ export function renderStudioPetSprite(
       ctx.stroke();
       ctx.fillStyle = '#5C4330';
       ctx.textBaseline = 'middle';
-      ctx.fillText(petBubble, pet.x, by + 10.5);
+      ctx.fillText(petBubble, pet.x, by + 10.5, tw - 12);
     }
   }
   ctx.restore();

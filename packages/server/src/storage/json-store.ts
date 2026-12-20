@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type {
@@ -32,8 +33,31 @@ export class JsonStore {
     fs.mkdirSync(this.dataDir, { recursive: true });
   }
 
+  private renameAtomicWithRetry(tmp: string, target: string): void {
+    let lastErr: unknown = null;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        fs.renameSync(tmp, target);
+        return;
+      } catch (err) {
+        lastErr = err;
+        const code = (err as NodeJS.ErrnoException)?.code;
+        if (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES') {
+          break;
+        }
+      }
+    }
+    try {
+      fs.unlinkSync(tmp);
+    } catch {
+      // ignore cleanup failure
+    }
+    throw lastErr;
+  }
+
   private compactHistoryIfNeeded(): void {
     const target = this.filePath('history.jsonl');
+    let tmp = '';
     try {
       if (!fs.existsSync(target)) return;
       const stat = fs.statSync(target);
@@ -41,10 +65,17 @@ export class JsonStore {
       const raw = fs.readFileSync(target, 'utf8').trim();
       if (!raw) return;
       const lines = raw.split('\n').slice(-HISTORY_KEEP_LINES);
-      const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
+      tmp = `${target}.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
       fs.writeFileSync(tmp, `${lines.join('\n')}\n`, 'utf8');
-      fs.renameSync(tmp, target);
+      this.renameAtomicWithRetry(tmp, target);
     } catch {
+      if (tmp) {
+        try {
+          fs.unlinkSync(tmp);
+        } catch {
+          // ignore
+        }
+      }
       // non-fatal compaction guard
     }
   }
@@ -68,25 +99,49 @@ export class JsonStore {
   private writeJsonAtomic(name: string, value: unknown): void {
     fs.mkdirSync(this.dataDir, { recursive: true });
     const target = this.filePath(name);
-    const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
+    const tmp = `${target}.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(sanitizeRecord(value), null, 2), 'utf8');
-    fs.renameSync(tmp, target);
+    this.renameAtomicWithRetry(tmp, target);
   }
 
   loadAll(defaultSettings: StudioSettings, defaultRouting: ModelRoutingPolicy): PersistedStudioData {
-    const projectsState = this.readJson<{ projects: ProjectRecord[]; activeProjectId: string | null }>(
+    const projectsRaw = this.readJson<Partial<{ projects: ProjectRecord[]; activeProjectId: string | null }>>(
       'projects.json',
       { projects: [], activeProjectId: null },
     );
-    const roster = this.readJson<RosterEmployee[]>('roster.json', createDefaultRoster());
-    const tasks = this.readJson<StudioTask[]>('tasks.json', []);
+    const projectsState = {
+      projects: Array.isArray(projectsRaw?.projects) ? projectsRaw.projects : [],
+      activeProjectId: typeof projectsRaw?.activeProjectId === 'string' ? projectsRaw.activeProjectId : null,
+    };
+    const rosterRaw = this.readJson<unknown>('roster.json', createDefaultRoster());
+    const roster = Array.isArray(rosterRaw) ? (rosterRaw as RosterEmployee[]) : createDefaultRoster();
+    const tasksRaw = this.readJson<unknown>('tasks.json', []);
+    const tasks = Array.isArray(tasksRaw) ? (tasksRaw as StudioTask[]) : [];
+    const settingsRaw = this.readJson<unknown>('settings.json', {});
     const settings = {
       ...defaultSettings,
-      ...this.readJson<Partial<StudioSettings>>('settings.json', {}),
+      ...(settingsRaw && typeof settingsRaw === 'object' && !Array.isArray(settingsRaw)
+        ? (settingsRaw as Partial<StudioSettings>)
+        : {}),
     };
-    const modelRouting = {
+    const routingRaw = this.readJson<unknown>('model-routing.json', {});
+    const routingPartial =
+      routingRaw && typeof routingRaw === 'object' && !Array.isArray(routingRaw)
+        ? (routingRaw as Partial<ModelRoutingPolicy>)
+        : {};
+    const modelRouting: ModelRoutingPolicy = {
       ...defaultRouting,
-      ...this.readJson<Partial<ModelRoutingPolicy>>('model-routing.json', {}),
+      ...routingPartial,
+      tiers: {
+        ...defaultRouting.tiers,
+        ...(routingPartial.tiers && typeof routingPartial.tiers === 'object' ? routingPartial.tiers : {}),
+      },
+      escalationPolicy: {
+        ...defaultRouting.escalationPolicy,
+        ...(routingPartial.escalationPolicy && typeof routingPartial.escalationPolicy === 'object'
+          ? routingPartial.escalationPolicy
+          : {}),
+      },
     };
     const timeline = this.readHistory(400);
     this.compactHistoryIfNeeded();

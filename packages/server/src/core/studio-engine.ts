@@ -18,6 +18,7 @@ import type {
   TimelineEntry,
 } from '@studio/shared';
 import {
+  DEFAULT_MODEL_ROUTING_POLICY,
   WORK_STATE_LABELS,
   calculateLevelFromXp,
   computeAchievements,
@@ -27,6 +28,7 @@ import {
   parseModelInfo,
   recommendModelForTask,
   redactText,
+  sanitizeRecord,
 } from '@studio/shared';
 import type { JsonStore } from '../storage/json-store.js';
 
@@ -64,6 +66,8 @@ export class StudioEngine {
   private demo: EngineStateContainer;
   private mode: 'live' | 'demo' = 'live';
   private readonly listeners = new Set<(snapshot: StudioSnapshot) => void>();
+  private readonly seenHistoryIds = new Set<string>();
+  private readonly recentToolEventWindow = new Map<string, number>();
   private notifyTimer: NodeJS.Timeout | null = null;
 
   constructor(opts: {
@@ -80,6 +84,9 @@ export class StudioEngine {
     const loaded = this.store.loadAll(opts.defaultSettings, opts.defaultRouting);
     this.settings = loaded.settings;
     this.modelRouting = loaded.modelRouting;
+    for (const entry of loaded.timeline) {
+      this.seenHistoryIds.add(entry.id);
+    }
 
     this.live = {
       activeProjectId: loaded.activeProjectId,
@@ -162,6 +169,14 @@ export class StudioEngine {
     }, 60);
   }
 
+  dispose(): void {
+    if (this.notifyTimer) {
+      clearTimeout(this.notifyTimer);
+      this.notifyTimer = null;
+    }
+    this.listeners.clear();
+  }
+
   flushNotifyNow(): void {
     if (this.notifyTimer) {
       clearTimeout(this.notifyTimer);
@@ -209,12 +224,50 @@ export class StudioEngine {
   }
 
   updateSettings(patch: Partial<StudioSettings>): StudioSettings {
-    this.settings = {
-      ...this.settings,
-      ...patch,
-      maxConcurrency: Math.max(1, Math.min(16, patch.maxConcurrency ?? this.settings.maxConcurrency)),
-      maxVisibleAgents: Math.max(4, Math.min(40, patch.maxVisibleAgents ?? this.settings.maxVisibleAgents)),
-    };
+    const allowed: Partial<StudioSettings> = {};
+    if (typeof patch.maxConcurrency === 'number' && Number.isFinite(patch.maxConcurrency)) {
+      allowed.maxConcurrency = Math.max(1, Math.min(16, Math.round(patch.maxConcurrency)));
+    }
+    if (typeof patch.maxVisibleAgents === 'number' && Number.isFinite(patch.maxVisibleAgents)) {
+      allowed.maxVisibleAgents = Math.max(4, Math.min(40, Math.round(patch.maxVisibleAgents)));
+    }
+    if (patch.avatarStyle === 'crosspet' || patch.avatarStyle === 'chibi_vector') {
+      allowed.avatarStyle = patch.avatarStyle;
+    }
+    if (patch.backdropStyle === 'illustrated' || patch.backdropStyle === 'procedural') {
+      allowed.backdropStyle = patch.backdropStyle;
+    }
+    if (patch.sceneMode === 'isometric' || patch.sceneMode === 'dollhouse') {
+      allowed.sceneMode = patch.sceneMode;
+    }
+    if (patch.officeTheme === 'warm_oak' || patch.officeTheme === 'mint_studio' || patch.officeTheme === 'sunset_loft') {
+      allowed.officeTheme = patch.officeTheme;
+    }
+    if (
+      patch.dayNightMode === 'auto' ||
+      patch.dayNightMode === 'morning' ||
+      patch.dayNightMode === 'day' ||
+      patch.dayNightMode === 'sunset' ||
+      patch.dayNightMode === 'night'
+    ) {
+      allowed.dayNightMode = patch.dayNightMode;
+    }
+    if (
+      patch.weather === 'clear' ||
+      patch.weather === 'rain' ||
+      patch.weather === 'snow' ||
+      patch.weather === 'sakura'
+    ) {
+      allowed.weather = patch.weather;
+    }
+    if (typeof patch.lowPerformanceMode === 'boolean') allowed.lowPerformanceMode = patch.lowPerformanceMode;
+    if (typeof patch.reducedMotion === 'boolean') allowed.reducedMotion = patch.reducedMotion;
+    if (typeof patch.muted === 'boolean') allowed.muted = patch.muted;
+    if (typeof patch.showDecorProps === 'boolean') allowed.showDecorProps = patch.showDecorProps;
+    if (typeof patch.showPet === 'boolean') allowed.showPet = patch.showPet;
+    if (typeof patch.loungeStickerDir === 'string') allowed.loungeStickerDir = patch.loungeStickerDir.trim();
+
+    this.settings = { ...this.settings, ...allowed };
     this.store.saveSettings(this.settings);
     this.scheduleNotify();
     return this.settings;
@@ -224,9 +277,49 @@ export class StudioEngine {
     return this.modelRouting;
   }
 
-  updateModelRouting(policy: ModelRoutingPolicy): ModelRoutingPolicy {
-    this.modelRouting = policy;
-    this.store.saveModelRouting(policy);
+  updateModelRouting(policy: Partial<ModelRoutingPolicy>): ModelRoutingPolicy {
+    const base = this.modelRouting ?? DEFAULT_MODEL_ROUTING_POLICY;
+    const mergedTiers = { ...base.tiers };
+    if (policy?.tiers && typeof policy.tiers === 'object') {
+      for (const tierKey of ['high', 'balanced', 'fast'] as const) {
+        const incoming = policy.tiers[tierKey];
+        if (!incoming || typeof incoming !== 'object') continue;
+        const curr = mergedTiers[tierKey] ?? DEFAULT_MODEL_ROUTING_POLICY.tiers[tierKey];
+        mergedTiers[tierKey] = {
+          label: typeof incoming.label === 'string' && incoming.label.trim() ? incoming.label.trim() : curr.label,
+          modelAlias:
+            typeof incoming.modelAlias === 'string' && incoming.modelAlias.trim()
+              ? incoming.modelAlias.trim()
+              : curr.modelAlias,
+          preferredModelNames: Array.isArray(incoming.preferredModelNames)
+            ? incoming.preferredModelNames.filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+            : curr.preferredModelNames,
+          suitableFor: Array.isArray(incoming.suitableFor)
+            ? incoming.suitableFor.filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+            : curr.suitableFor,
+        };
+      }
+    }
+    const incomingEsc = policy?.escalationPolicy;
+    this.modelRouting = {
+      version: typeof policy?.version === 'number' && Number.isFinite(policy.version) ? policy.version : base.version,
+      tiers: mergedTiers,
+      escalationPolicy: {
+        retryThreshold:
+          typeof incomingEsc?.retryThreshold === 'number' && Number.isFinite(incomingEsc.retryThreshold)
+            ? Math.max(1, Math.round(incomingEsc.retryThreshold))
+            : base.escalationPolicy.retryThreshold,
+        escalateOnHighRisk:
+          typeof incomingEsc?.escalateOnHighRisk === 'boolean'
+            ? incomingEsc.escalateOnHighRisk
+            : base.escalationPolicy.escalateOnHighRisk,
+        allowSimpleSingleAgent:
+          typeof incomingEsc?.allowSimpleSingleAgent === 'boolean'
+            ? incomingEsc.allowSimpleSingleAgent
+            : base.escalationPolicy.allowSimpleSingleAgent,
+      },
+    };
+    this.store.saveModelRouting(this.modelRouting);
     this.scheduleNotify();
     return this.modelRouting;
   }
@@ -250,9 +343,9 @@ export class StudioEngine {
     const baseName = path.basename(workspacePath) || workspacePath;
     const newProj: ProjectRecord = {
       id: `proj-${crypto.createHash('sha1').update(normalized).digest('hex').slice(0, 8)}`,
-      name: baseName,
+      name: redactText(baseName, 80),
       workspacePath,
-      description: `自动发现的 Antigravity 工作区：${workspacePath}`,
+      description: `自动发现的 Antigravity 工作区：${redactText(workspacePath, 200)}`,
       archived: false,
       createdAt: now,
       updatedAt: now,
@@ -413,7 +506,16 @@ export class StudioEngine {
   updateTask(id: string, patch: Partial<Pick<StudioTask, 'priority' | 'status' | 'conversationId' | 'assignedAgentId' | 'resultSummary' | 'errorSummary'>>): StudioTask | null {
     const task = this.live.tasks.find((t) => t.id === id);
     if (!task) return null;
-    Object.assign(task, patch);
+    if (patch.priority !== undefined) task.priority = patch.priority;
+    if (patch.status !== undefined) task.status = patch.status;
+    if (patch.conversationId !== undefined) task.conversationId = patch.conversationId;
+    if (patch.assignedAgentId !== undefined) task.assignedAgentId = patch.assignedAgentId;
+    if (patch.resultSummary !== undefined) {
+      task.resultSummary = patch.resultSummary === null ? null : redactText(patch.resultSummary, 500);
+    }
+    if (patch.errorSummary !== undefined) {
+      task.errorSummary = patch.errorSummary === null ? null : redactText(patch.errorSummary, 500);
+    }
     task.updatedAt = new Date().toISOString();
     this.recomputeBlockedTasks(this.live);
     this.store.saveTasks(this.live.tasks);
@@ -521,9 +623,10 @@ export class StudioEngine {
       case 'agent.started': {
         agent.isLive = event.isRunning ?? true;
         if (event.roleHint?.trim()) {
-          agent.roleTitle = event.roleHint.trim();
+          const cleanRole = redactText(event.roleHint.trim(), 60);
+          agent.roleTitle = cleanRole;
           if (!agent.rosterEmployeeId && agent.displayName.startsWith('总指挥-')) {
-            agent.displayName = event.roleHint.trim();
+            agent.displayName = cleanRole;
           }
         }
         const inferred = inferDepartmentFromContext({
@@ -551,12 +654,13 @@ export class StudioEngine {
       }
 
       case 'tool.started': {
-        agent.isLive = true;
+        const isHist = Boolean(event.isHistoricalReplay);
+        agent.isLive = isHist ? false : (event.isRunning ?? true);
         const mapped = mapToolToWorkState(event.toolName, event.toolArgsSummary);
         agent.workState = mapped;
         if (event.toolName === 'invoke_subagent' || event.toolName === 'swarm') {
           agent.waitingReason = '正在创建/调度子智能体';
-        } else if (mapped === 'awaiting_approval') {
+        } else if (mapped === 'awaiting_approval' && agent.isLive) {
           agent.waitingReason = '等待老板在 Antigravity 确认提问/授权';
           this.upsertApprovalAlert(agent, event.toolArgsSummary ?? '需要老板确认', event.timestamp, container);
           timelineSeverity = 'warning';
@@ -572,7 +676,7 @@ export class StudioEngine {
           filePath: event.modifiedFiles?.[0] ?? null,
           isRoot: !agent.parentId,
         });
-        if (!agent.rosterEmployeeId) {
+        if (!agent.rosterEmployeeId && agent.isLive) {
           this.bindRosterIfUnbound(agent, inferred.role, container);
         }
         // Keep permanent employee's home department unless actively visiting QA/Meeting/Research
@@ -580,20 +684,34 @@ export class StudioEngine {
           agent.department = mapped === 'planning' && agent.childIds.length > 0 ? 'meeting_room' : inferred.department;
         }
 
-        const tcId = event.toolCallId ?? `${event.stepIndex ?? Date.now()}-${event.toolName ?? 'tool'}`;
-        agent.recentTools = [
-          {
-            id: tcId,
-            name: event.toolName ?? 'unknown_tool',
-            summary: redactText(event.toolArgsSummary ?? '', 140),
-            status: 'running' as const,
-            startedAt: event.timestamp,
-          },
-          ...agent.recentTools.filter((t) => t.id !== tcId),
-        ].slice(0, 12);
+        const toolKey = `${event.conversationId}:${event.toolName ?? 'unknown'}:${event.stepIndex ?? ''}`;
+        const nowTs = Date.now();
+        const prevToolTs = event.stepIndex !== undefined ? this.recentToolEventWindow.get(toolKey) : undefined;
+        const isCrossSourceDuplicate = prevToolTs !== undefined && nowTs - prevToolTs < 3000;
+        if (event.stepIndex !== undefined) {
+          this.recentToolEventWindow.set(toolKey, nowTs);
+          if (this.recentToolEventWindow.size > 500) {
+            const oldestKey = this.recentToolEventWindow.keys().next().value;
+            if (oldestKey) this.recentToolEventWindow.delete(oldestKey);
+          }
+        }
 
-        this.pushWorkLog(agent, `调用 ${event.toolName ?? '工具'}: ${redactText(event.toolArgsSummary ?? '', 80)}`);
-        timelineSummary = `${agent.displayName} ${WORK_STATE_LABELS[mapped]} (${event.toolName ?? '未知工具'})`;
+        if (!isCrossSourceDuplicate) {
+          const tcId = event.toolCallId ?? `${event.stepIndex ?? nowTs}-${event.toolName ?? 'tool'}`;
+          agent.recentTools = [
+            {
+              id: tcId,
+              name: event.toolName ?? 'unknown_tool',
+              summary: redactText(event.toolArgsSummary ?? '', 140),
+              status: 'running' as const,
+              startedAt: event.timestamp,
+            },
+            ...agent.recentTools.filter((t) => t.id !== tcId),
+          ].slice(0, 12);
+
+          this.pushWorkLog(agent, `调用 ${event.toolName ?? '工具'}: ${redactText(event.toolArgsSummary ?? '', 80)}`);
+          timelineSummary = `${agent.displayName} ${WORK_STATE_LABELS[mapped]} (${event.toolName ?? '未知工具'})`;
+        }
         break;
       }
 
@@ -678,6 +796,8 @@ export class StudioEngine {
 
       case 'task.completed': {
         const wasAlreadyCompleted = agent.workState === 'completed';
+        const isHistorical =
+          Boolean(event.isHistoricalReplay) || Date.now() - new Date(event.timestamp).getTime() > 30_000;
         agent.workState = 'completed';
         agent.isLive = false;
         agent.waitingReason = null;
@@ -685,12 +805,12 @@ export class StudioEngine {
           ? redactText(event.deliverableSummary, 240)
           : agent.lastDeliverableSummary;
         this.resolveApprovalForAgent(agent.id, container);
-        if (!wasAlreadyCompleted) {
+        if (!wasAlreadyCompleted && !isHistorical) {
           this.awardRealCompletion(agent, container);
           container.celebrationTrigger += 1;
         }
         // Historical completions replayed at boot (>30s old) immediately return staff to lounge
-        if (agent.rosterEmployeeId && Date.now() - new Date(event.timestamp).getTime() > 30_000) {
+        if (agent.rosterEmployeeId && isHistorical) {
           const emp = container.roster.find((r) => r.id === agent.rosterEmployeeId);
           if (emp && emp.boundAgentId === agent.id) {
             emp.boundAgentId = null;
@@ -714,6 +834,7 @@ export class StudioEngine {
           if (emp && emp.boundAgentId === agent.id) {
             emp.boundAgentId = null;
           }
+          agent.rosterEmployeeId = null;
         }
         timelineSummary = `${agent.displayName} ${event.type === 'agent.cancelled' ? '已取消任务' : '已退出会话'}`;
         break;
@@ -761,7 +882,12 @@ export class StudioEngine {
       if (container.timeline.length > this.historyLimit) {
         container.timeline.splice(0, container.timeline.length - this.historyLimit);
       }
-      if (isLiveContainer) {
+      if (isLiveContainer && !event.isHistoricalReplay && !this.seenHistoryIds.has(entry.id)) {
+        this.seenHistoryIds.add(entry.id);
+        if (this.seenHistoryIds.size > 5000) {
+          const first = this.seenHistoryIds.values().next().value;
+          if (first) this.seenHistoryIds.delete(first);
+        }
         this.store.appendHistory(entry);
       }
     }
@@ -781,7 +907,7 @@ export class StudioEngine {
     });
     const parsedModel = parseModelInfo(event.modelRaw);
     const displayName =
-      event.roleHint?.trim() ||
+      (event.roleHint?.trim() ? redactText(event.roleHint.trim(), 60) : '') ||
       (event.parentConversationId ? `协作专家-${event.conversationId.slice(0, 4)}` : `总指挥-${event.conversationId.slice(0, 4)}`);
 
     const agent: AgentInstance = {
@@ -793,7 +919,9 @@ export class StudioEngine {
       projectId,
       rosterEmployeeId: null,
       displayName,
-      roleTitle: event.roleHint?.trim() || (event.parentConversationId ? 'Subagent 专员' : '主 Agent / 总指挥'),
+      roleTitle:
+        (event.roleHint?.trim() ? redactText(event.roleHint.trim(), 60) : '') ||
+        (event.parentConversationId ? 'Subagent 专员' : '主 Agent / 总指挥'),
       department: inferred.department,
       modelRaw: event.modelRaw ?? null,
       modelDisplay: parsedModel.modelDisplay,
@@ -938,6 +1066,15 @@ export class StudioEngine {
       agent.currentTaskSummary = redactText(opts.summary, 120);
     }
     if (opts.isRunning) {
+      const existingMs = new Date(agent.updatedAt).getTime();
+      const incomingMs = opts.updatedAt ? new Date(opts.updatedAt).getTime() : NaN;
+      const nowMs = Date.now();
+      const bestMs = Math.max(
+        Number.isFinite(existingMs) ? existingMs : 0,
+        Number.isFinite(incomingMs) ? incomingMs : 0,
+        nowMs,
+      );
+      agent.updatedAt = new Date(bestMs).toISOString();
       if (!agent.rosterEmployeeId) {
         const inferred = inferDepartmentFromContext({
           roleHint: agent.roleTitle,
@@ -1068,9 +1205,19 @@ export class StudioEngine {
     const failedTasksCount =
       scopedTasks.filter((t) => t.status === 'failed').length +
       agents.filter((a) => a.workState === 'error').length;
-    const attentionRequiredCount =
-      approvals.filter((a) => !a.resolved).length +
-      agents.filter((a) => a.workState === 'awaiting_approval' || a.workState === 'error').length;
+    const scopedApprovals = projectId
+      ? approvals.filter((a) => !a.projectId || a.projectId === projectId)
+      : approvals;
+    const attentionAgentIds = new Set<string>();
+    for (const appr of scopedApprovals) {
+      if (!appr.resolved) attentionAgentIds.add(appr.agentId);
+    }
+    for (const ag of agents) {
+      if (ag.workState === 'awaiting_approval' || ag.workState === 'error') {
+        attentionAgentIds.add(ag.id);
+      }
+    }
+    const attentionRequiredCount = attentionAgentIds.size;
 
     return {
       projectId,
@@ -1092,7 +1239,7 @@ export class StudioEngine {
   }
 
   exportSanitizedData(): Record<string, unknown> {
-    return {
+    return sanitizeRecord({
       exportedAt: new Date().toISOString(),
       note: 'Sanitized export from AI Agent Studio (Live Mode only; private thinking stripped; secrets redacted).',
       projects: this.live.projects,
@@ -1102,6 +1249,6 @@ export class StudioEngine {
       timeline: this.live.timeline,
       settings: this.settings,
       modelRouting: this.modelRouting,
-    };
+    });
   }
 }

@@ -743,59 +743,6 @@ export function renderFurnitureItem(
   ctx.restore();
 }
 
-export function getStudioPetPosition(nowMs: number, reducedMotion: boolean): { tx: number; ty: number } {
-  const patrol = reducedMotion ? 0 : Math.sin(nowMs * 0.0008) * 0.7;
-  return { tx: 14.0 + patrol, ty: 29.0 };
-}
-
-export function renderStudioPet(
-  ctx: CanvasRenderingContext2D,
-  petPos: { tx: number; ty: number },
-  nowMs: number,
-  reducedMotion: boolean,
-): void {
-  const bob = reducedMotion ? 0 : Math.sin(nowMs * 0.004) * 1.5;
-  const pos = tileToScreen(petPos.tx, petPos.ty);
-  const x = pos.x;
-  const y = pos.y + bob;
-
-  ctx.save();
-  ctx.fillStyle = 'rgba(61,44,33,0.18)';
-  ctx.beginPath();
-  ctx.ellipse(pos.x, pos.y + 8, 9, 4.5, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.fillStyle = '#F4A261';
-  ctx.beginPath();
-  ctx.ellipse(x, y + 1, 8, 5.5, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.beginPath();
-  ctx.arc(x - 5, y - 4, 6, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.beginPath();
-  ctx.moveTo(x - 9, y - 8);
-  ctx.lineTo(x - 7, y - 14);
-  ctx.lineTo(x - 4, y - 9);
-  ctx.fill();
-  ctx.beginPath();
-  ctx.moveTo(x - 4, y - 9);
-  ctx.lineTo(x - 1, y - 14);
-  ctx.lineTo(x + 1, y - 8);
-  ctx.fill();
-  ctx.fillStyle = '#2B2D42';
-  ctx.beginPath();
-  ctx.arc(x - 7, y - 4, 1.1, 0, Math.PI * 2);
-  ctx.arc(x - 3, y - 4, 1.1, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = '#F4A261';
-  ctx.lineWidth = 2.5;
-  ctx.beginPath();
-  ctx.moveTo(x + 6, y);
-  ctx.quadraticCurveTo(x + 12, y - 5 + bob * 1.5, x + 10, y - 8);
-  ctx.stroke();
-  ctx.restore();
-}
-
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
   ctx.beginPath();
   ctx.moveTo(x + r, y);

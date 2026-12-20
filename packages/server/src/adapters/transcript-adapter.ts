@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 import type { StepChecklistProgress, StudioEvent } from '@studio/shared';
-import { redactText, unwrapArgValue } from '@studio/shared';
+import { isPrivateReasoningKey, redactText, sanitizeRecord, unwrapArgValue } from '@studio/shared';
 import type { StudioEventBus } from '../core/event-bus.js';
 
 interface RawTranscriptLine {
@@ -29,6 +30,7 @@ interface PendingSubagentSpawn {
   typeNameHint?: string;
   modelHint?: string;
   promptSummary?: string;
+  createdAtMs: number;
 }
 
 interface WatchedFileState {
@@ -36,13 +38,19 @@ interface WatchedFileState {
   filePath: string;
   offset: number;
   leftover: string;
+  decoder: StringDecoder;
+  initialScanDone: boolean;
   pendingSpawns: PendingSubagentSpawn[];
   knownParentId: string | null;
   knownRoleHint: string | null;
   knownTypeNameHint: string | null;
   lastToolName: string | null;
   lastStepIndex: number;
+  lastSeenMtimeMs: number;
 }
+
+const MAX_READ_CHUNK_BYTES = 512 * 1024;
+const MAX_CHUNKS_PER_TICK = 4;
 
 export class TranscriptAdapter {
   private readonly brainDir: string;
@@ -52,6 +60,7 @@ export class TranscriptAdapter {
   private readonly staleWindowMs: number;
   private readonly watched = new Map<string, WatchedFileState>();
   private dirWatcher: fs.FSWatcher | null = null;
+  private watchDebounceTimer: NodeJS.Timeout | null = null;
   private pollTimer: NodeJS.Timeout | null = null;
 
   constructor(opts: {
@@ -81,27 +90,54 @@ export class TranscriptAdapter {
     };
   }
 
-  start(): void {
-    if (!fs.existsSync(this.brainDir)) return;
-    this.scanRecentTranscripts();
+  private attachDirWatcherIfPossible(): void {
+    if (this.dirWatcher || !fs.existsSync(this.brainDir)) return;
     try {
-      this.dirWatcher = fs.watch(this.brainDir, { persistent: false }, () => {
-        this.scanRecentTranscripts();
+      const watcher = fs.watch(this.brainDir, { persistent: false }, () => {
+        if (this.watchDebounceTimer) return;
+        this.watchDebounceTimer = setTimeout(() => {
+          this.watchDebounceTimer = null;
+          this.scanRecentTranscripts();
+        }, 150);
+        this.watchDebounceTimer.unref?.();
       });
+      watcher.on('error', () => {
+        try {
+          watcher.close();
+        } catch {
+          // ignore
+        }
+        if (this.dirWatcher === watcher) this.dirWatcher = null;
+      });
+      this.dirWatcher = watcher;
     } catch {
       // fs.watch on root dir can fail on some Windows network drives; polling covers it
     }
-    this.pollTimer = setInterval(() => {
+  }
+
+  start(): void {
+    this.attachDirWatcherIfPossible();
+    if (fs.existsSync(this.brainDir)) {
       this.scanRecentTranscripts();
-      for (const state of this.watched.values()) {
-        this.readIncrement(state);
-      }
+    }
+    this.pollTimer = setInterval(() => {
+      this.attachDirWatcherIfPossible();
+      this.scanRecentTranscripts();
     }, this.pollIntervalMs);
+    this.pollTimer.unref?.();
   }
 
   stop(): void {
+    if (this.watchDebounceTimer) {
+      clearTimeout(this.watchDebounceTimer);
+      this.watchDebounceTimer = null;
+    }
     if (this.dirWatcher) {
-      this.dirWatcher.close();
+      try {
+        this.dirWatcher.close();
+      } catch {
+        // ignore
+      }
       this.dirWatcher = null;
     }
     if (this.pollTimer) {
@@ -134,6 +170,14 @@ export class TranscriptAdapter {
 
     candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
     const recent = candidates.slice(0, this.recentLimit);
+    const activeIds = new Set(recent.map((r) => r.conversationId));
+
+    // Evict stale conversations outside recent window (keep linked children briefly if still on disk)
+    for (const [id, st] of this.watched.entries()) {
+      if (!activeIds.has(id) && (!st.knownParentId || !activeIds.has(st.knownParentId))) {
+        this.watched.delete(id);
+      }
+    }
 
     // Process oldest-to-newest on initial scan so parent conversations are registered cleanly
     for (const item of [...recent].reverse()) {
@@ -143,16 +187,20 @@ export class TranscriptAdapter {
           filePath: item.filePath,
           offset: 0,
           leftover: '',
+          decoder: new StringDecoder('utf8'),
+          initialScanDone: false,
           pendingSpawns: [],
           knownParentId: null,
           knownRoleHint: null,
           knownTypeNameHint: null,
           lastToolName: null,
           lastStepIndex: -1,
+          lastSeenMtimeMs: item.mtimeMs,
         };
         this.watched.set(item.conversationId, state);
       }
       const state = this.watched.get(item.conversationId)!;
+      state.lastSeenMtimeMs = item.mtimeMs;
       this.readIncrement(state);
     }
   }
@@ -169,17 +217,28 @@ export class TranscriptAdapter {
       // File truncated/rotated: reset
       state.offset = 0;
       state.leftover = '';
+      state.decoder = new StringDecoder('utf8');
     }
-    if (stat.size === state.offset) return;
+    if (stat.size === state.offset) {
+      state.initialScanDone = true;
+      return;
+    }
 
-    const bytesToRead = stat.size - state.offset;
-    const fd = fs.openSync(state.filePath, 'r');
+    const isRecentlyModified = Date.now() - stat.mtimeMs <= this.staleWindowMs;
+    const isHistoricalReplay = !state.initialScanDone && !isRecentlyModified;
+
     let chunk = '';
+    const fd = fs.openSync(state.filePath, 'r');
     try {
-      const buf = Buffer.allocUnsafe(bytesToRead);
-      const bytesRead = fs.readSync(fd, buf, 0, bytesToRead, state.offset);
-      state.offset += bytesRead;
-      chunk = buf.subarray(0, bytesRead).toString('utf8');
+      for (let i = 0; i < MAX_CHUNKS_PER_TICK && state.offset < stat.size; i += 1) {
+        const remaining = stat.size - state.offset;
+        const bytesToRead = Math.min(remaining, MAX_READ_CHUNK_BYTES);
+        const buf = Buffer.allocUnsafe(bytesToRead);
+        const bytesRead = fs.readSync(fd, buf, 0, bytesToRead, state.offset);
+        if (bytesRead <= 0) break;
+        state.offset += bytesRead;
+        chunk += state.decoder.write(buf.subarray(0, bytesRead));
+      }
     } finally {
       fs.closeSync(fd);
     }
@@ -189,23 +248,31 @@ export class TranscriptAdapter {
     // Keep partial trailing line for next read
     state.leftover = lines.pop() ?? '';
 
-    const isRecentlyModified = Date.now() - stat.mtimeMs <= this.staleWindowMs;
-
     for (const rawLine of lines) {
       const trimmed = rawLine.trim();
       if (!trimmed) continue;
       let parsed: RawTranscriptLine;
       try {
-        // Strip thinking right away at JSON parse boundary
-        parsed = JSON.parse(trimmed, (key, value) => (key === 'thinking' ? undefined : value)) as RawTranscriptLine;
+        // Strip all private reasoning keys right away at JSON parse boundary
+        parsed = JSON.parse(trimmed, (key, value) =>
+          isPrivateReasoningKey(key) ? undefined : value,
+        ) as RawTranscriptLine;
       } catch {
         continue;
       }
-      this.handleRecord(state, parsed, isRecentlyModified);
+      this.handleRecord(state, parsed, isRecentlyModified, isHistoricalReplay);
+    }
+    if (state.offset >= stat.size && state.leftover === '') {
+      state.initialScanDone = true;
     }
   }
 
-  private handleRecord(state: WatchedFileState, rec: RawTranscriptLine, isRecentlyModified: boolean): void {
+  private handleRecord(
+    state: WatchedFileState,
+    rec: RawTranscriptLine,
+    isRecentlyModified: boolean,
+    isHistoricalReplay = false,
+  ): void {
     const stepIdx = typeof rec.step_index === 'number' ? rec.step_index : state.lastStepIndex + 1;
     state.lastStepIndex = stepIdx;
     const ts = rec.created_at || new Date().toISOString();
@@ -230,6 +297,7 @@ export class TranscriptAdapter {
         workspacePath,
         taskSummary: cleanSummary,
         isRunning,
+        isHistoricalReplay,
         stepIndex: stepIdx,
       });
       return;
@@ -258,6 +326,7 @@ export class TranscriptAdapter {
             outputTokens: rec.output_tokens ?? null,
           },
           isRunning,
+          isHistoricalReplay,
           stepIndex: stepIdx,
         });
       }
@@ -276,6 +345,7 @@ export class TranscriptAdapter {
           modelRaw: rec.model ?? null,
           deliverableSummary: redactText(rec.content ?? '已完成当前轮次响应', 220),
           isRunning: false,
+          isHistoricalReplay,
           stepIndex: stepIdx,
         });
         return;
@@ -285,17 +355,20 @@ export class TranscriptAdapter {
         const tc = toolCalls[i];
         const toolName = tc.name ?? 'unknown_tool';
         state.lastToolName = toolName;
-        const args = tc.args ?? {};
+        const args = sanitizeRecord(tc.args ?? {});
         const argsSummary = this.summarizeToolArgs(toolName, args);
-        const modifiedFiles = this.extractModifiedFiles(toolName, args);
+        const modifiedFiles = this.extractModifiedFiles(toolName, tc.args ?? {});
         const stepProgress = this.extractStepProgress(toolName, args);
 
         if (toolName === 'invoke_subagent') {
+          const nowMs = Date.now();
+          state.pendingSpawns = state.pendingSpawns.filter((p) => nowMs - p.createdAtMs < 60_000).slice(-9);
           state.pendingSpawns.push({
             roleHint: unwrapArgValue(args.Role),
             typeNameHint: unwrapArgValue(args.TypeName),
             modelHint: unwrapArgValue(args.Model),
             promptSummary: unwrapArgValue(args.Prompt),
+            createdAtMs: nowMs,
           });
         }
 
@@ -314,6 +387,7 @@ export class TranscriptAdapter {
           modifiedFiles,
           stepProgress,
           isRunning,
+          isHistoricalReplay,
           stepIndex: stepIdx,
         });
 
@@ -328,6 +402,7 @@ export class TranscriptAdapter {
             conversationId: state.conversationId,
             modifiedFiles,
             isRunning,
+            isHistoricalReplay,
             stepIndex: stepIdx,
           });
         }
@@ -342,7 +417,7 @@ export class TranscriptAdapter {
         const match = content.match(/"conversationId"\s*:\s*"([a-f0-9-]+)"/i);
         if (match) {
           const childId = match[1];
-          const spawnMeta = state.pendingSpawns.shift() ?? {};
+          const spawnMeta: Partial<PendingSubagentSpawn> = state.pendingSpawns.shift() ?? {};
           const childFile = path.join(this.brainDir, childId, '.system_generated', 'logs', 'transcript.jsonl');
           const existingChild = this.watched.get(childId);
           if (existingChild) {
@@ -355,12 +430,15 @@ export class TranscriptAdapter {
               filePath: childFile,
               offset: 0,
               leftover: '',
+              decoder: new StringDecoder('utf8'),
+              initialScanDone: false,
               pendingSpawns: [],
               knownParentId: state.conversationId,
               knownRoleHint: spawnMeta.roleHint ?? null,
               knownTypeNameHint: spawnMeta.typeNameHint ?? null,
               lastToolName: null,
               lastStepIndex: -1,
+              lastSeenMtimeMs: 0,
             });
           }
 
@@ -379,6 +457,7 @@ export class TranscriptAdapter {
             modelRaw: spawnMeta.modelHint ?? null,
             taskSummary: spawnMeta.promptSummary ?? null,
             isRunning,
+            isHistoricalReplay,
             stepIndex: stepIdx,
           });
 
@@ -392,6 +471,7 @@ export class TranscriptAdapter {
             conversationId: state.conversationId,
             waitingReason: `等待子智能体 (${spawnMeta.roleHint || childId.slice(0, 6)}) 返回结果`,
             isRunning,
+            isHistoricalReplay,
             stepIndex: stepIdx,
           });
         }
@@ -407,6 +487,7 @@ export class TranscriptAdapter {
           isDemo: false,
           conversationId: state.conversationId,
           isRunning: false,
+          isHistoricalReplay,
           stepIndex: stepIdx,
         });
       } else if (rec.status === 'ERROR' || rec.error || (typeof rec.exit_code === 'number' && rec.exit_code !== 0)) {
@@ -422,6 +503,7 @@ export class TranscriptAdapter {
           toolName: state.lastToolName,
           toolError: redactText(errText, 240),
           isRunning,
+          isHistoricalReplay,
           stepIndex: stepIdx,
         });
       } else if (rec.status === 'DONE') {
@@ -435,6 +517,7 @@ export class TranscriptAdapter {
           conversationId: state.conversationId,
           toolName: state.lastToolName,
           isRunning,
+          isHistoricalReplay,
           stepIndex: stepIdx,
         });
       }
@@ -480,9 +563,26 @@ export class TranscriptAdapter {
       return p ? [p] : [];
     }
     if (lower.includes('apply_edits')) {
-      const editsRaw = unwrapArgValue(args.edits);
-      const matches = [...editsRaw.matchAll(/"path"\s*:\s*"([^"]+)"/g)].map((m) => m[1]);
-      return matches.slice(0, 10);
+      let parsedEdits: unknown = args.edits;
+      if (typeof parsedEdits === 'string') {
+        const rawEditsStr = parsedEdits;
+        try {
+          parsedEdits = JSON.parse(rawEditsStr);
+        } catch {
+          const matches = [...rawEditsStr.matchAll(/"path"\s*:\s*"([^"]+)"/g)].map((m) => redactText(m[1], 240));
+          return matches.slice(0, 10);
+        }
+      }
+      if (Array.isArray(parsedEdits)) {
+        return parsedEdits
+          .map((item) =>
+            item && typeof item === 'object' && typeof (item as { path?: unknown }).path === 'string'
+              ? redactText((item as { path: string }).path, 240)
+              : '',
+          )
+          .filter(Boolean)
+          .slice(0, 10);
+      }
     }
     return [];
   }

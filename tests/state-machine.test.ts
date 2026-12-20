@@ -36,4 +36,17 @@ describe('state-machine & model parser', () => {
     expect(inferDepartmentFromContext({ roleHint: 'ChatGPT Share Reader', typeNameHint: 'browser' }).department).toBe('research');
     expect(inferDepartmentFromContext({ isRoot: true }).department).toBe('hq');
   });
+
+  it('uses word-boundary matching and maps MCP-prefixed search/read tools', () => {
+    expect(mapToolToWorkState('mcp_ink-q--agy-fast_fast_batch_search')).toBe('researching');
+    expect(mapToolToWorkState('mcp_agy-dart_fast_read_slices')).toBe('reading');
+    expect(mapToolToWorkState('mcp_ink-q--agy-fast_fast_quick_outline')).toBe('reading');
+    expect(mapToolToWorkState('mcp_gemini-api_gemini-api-docs_gemini_get_doc')).toBe('researching');
+
+    // "build"/"guide" must not route to design; "docker" must route to devops, not docs
+    expect(inferDepartmentFromContext({ roleHint: 'Build Specialist' }).department).toBe('hq');
+    expect(inferDepartmentFromContext({ roleHint: 'Guide Author' }).department).toBe('hq');
+    expect(inferDepartmentFromContext({ roleHint: 'Docker Maintainer' }).department).toBe('devops');
+    expect(inferDepartmentFromContext({ roleHint: 'UI Designer' }).department).toBe('design');
+  });
 });

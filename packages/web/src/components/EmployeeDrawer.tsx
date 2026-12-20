@@ -13,11 +13,12 @@ import {
 } from '@studio/shared';
 import {
   CROSSPET_CATALOG,
-  getCrossPetSpriteUrl,
   getOutfitsForCrossPet,
 } from '../studio/crosspet-sprites.js';
 import type { SelectedEntity } from '../studio/StudioCanvas.js';
 import type { LoungeActionKind, LoungeAnticStats } from '../studio/lounge-antics.js';
+import { useEscapeKey } from '../hooks/useEscapeKey.js';
+import { CrossPetImg } from './CrossPetImg.js';
 
 interface EmployeeDrawerProps {
   selected: SelectedEntity;
@@ -28,7 +29,7 @@ interface EmployeeDrawerProps {
   onCustomizeRoster: (
     id: string,
     patch: Partial<Pick<RosterEmployee, 'name' | 'department' | 'personalityTag' | 'appearance'>>,
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   onLoungeAction?: (kind: LoungeActionKind, rosterId: string) => void;
 }
 
@@ -65,6 +66,8 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
   const [outfitColor, setOutfitColor] = useState(roster?.appearance.outfitColor ?? '#5B8E7D');
   const [hairColor, setHairColor] = useState(roster?.appearance.hairColor ?? '#3B2F2F');
 
+  useEscapeKey(onClose);
+
   useEffect(() => {
     if (!roster) return;
     setNameDraft(roster.name);
@@ -74,7 +77,16 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
     setHairStyle(roster.appearance.hairStyle);
     setOutfitColor(roster.appearance.outfitColor);
     setHairColor(roster.appearance.hairColor);
-  }, [roster?.id, roster?.appearance.crosspetId]);
+  }, [
+    roster?.id,
+    roster?.name,
+    roster?.department,
+    roster?.personalityTag,
+    roster?.appearance.crosspetId,
+    roster?.appearance.hairStyle,
+    roster?.appearance.outfitColor,
+    roster?.appearance.hairColor,
+  ]);
 
   if (!roster && !agent) return null;
 
@@ -86,7 +98,7 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
 
   const saveEdit = async () => {
     if (!roster) return;
-    await onCustomizeRoster(roster.id, {
+    const ok = await onCustomizeRoster(roster.id, {
       name: nameDraft.trim() || roster.name,
       department: deptDraft,
       personalityTag: tagDraft.trim(),
@@ -98,18 +110,19 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
         hairColor,
       },
     });
-    setEditing(false);
+    if (ok) setEditing(false);
   };
 
   return (
     <div className="drawer-backdrop" onClick={onClose}>
-      <aside className="drawer-panel" onClick={(e) => e.stopPropagation()} aria-label="员工详情面板">
+      <aside className="drawer-panel" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()} aria-label="员工详情面板">
         <div className="panel-header">
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               {roster && snapshot.settings.avatarStyle === 'crosspet' && (
-                <img
-                  src={getCrossPetSpriteUrl(roster.appearance.crosspetId ?? 'doubao', 'idle')}
+                <CrossPetImg
+                  characterId={roster.appearance.crosspetId ?? 'doubao'}
+                  pose="idle"
                   alt={roster.name}
                   style={{ width: 42, height: 42, objectFit: 'contain', borderRadius: 10, background: '#FFFDF8', border: '1.5px solid #D9BFA3' }}
                 />
@@ -138,7 +151,7 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
                 {roster?.reportsTo && (
                   <div style={{ fontSize: 11, color: '#8F5C0C', marginTop: 2, fontWeight: 600 }}>
                     汇报关系：直属上级为 {roster.reportsTo}
-                    {roster.id === 'emp-gm' ? ' · 统管全部 9 位部门员工' : ''}
+                    {roster.id === 'emp-gm' ? ` · 统管全部 ${Math.max(0, snapshot.roster.length - 1)} 位部门员工` : ''}
                   </div>
                 )}
                 {roster?.capabilityBasis && (

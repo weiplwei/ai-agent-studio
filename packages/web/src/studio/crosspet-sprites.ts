@@ -1,5 +1,7 @@
 import type { AgentWorkState, CrossPetCharacterId } from '@studio/shared';
 
+import { resolveApiBase, resolveLoopbackFallbackOrigin } from './api-base.js';
+
 export interface CrossPetOutfitOption {
   id: CrossPetCharacterId;
   shortLabel: string;
@@ -157,20 +159,7 @@ export function resolveSafePoseForCharacter(
 }
 
 export function resolveCrossPetBaseUrl(): string {
-  if (typeof window === 'undefined') return '';
-  const proto = window.location.protocol;
-  const host = window.location.hostname;
-  const boot = (window as unknown as { __STUDIO_BOOT__?: { isSidecar?: boolean; origin?: string } }).__STUDIO_BOOT__;
-  if (boot?.isSidecar) {
-    if (proto === 'http:' || proto === 'https:' || proto === 'plugin:') {
-      return '';
-    }
-    return boot.origin || 'http://127.0.0.1:4318';
-  }
-  if ((proto === 'http:' || proto === 'https:') && (host === '127.0.0.1' || host === 'localhost')) {
-    return '';
-  }
-  return boot?.origin || 'http://127.0.0.1:4318';
+  return resolveApiBase();
 }
 
 export function getCrossPetSpriteUrl(characterId: CrossPetCharacterId, pose: CrossPetPose): string {
@@ -232,6 +221,7 @@ const imageCache = new Map<string, HTMLImageElement>();
 const fallbackStatus = new Map<string, 'loading' | 'ok' | 'missing'>();
 const retriedLoopback = new Set<string>();
 const retriedMcp = new Set<string>();
+const mcpDataUrlCache = new Map<string, string>();
 
 type McpSpriteLoader = (characterId: string, pose: string) => Promise<string | null>;
 let mcpSpriteLoader: McpSpriteLoader | null = null;
@@ -253,6 +243,30 @@ export function registerMcpSpriteLoader(loader: McpSpriteLoader | null): void {
   }
 }
 
+export async function loadCrossPetSpriteViaMcp(
+  characterId: CrossPetCharacterId,
+  pose: CrossPetPose,
+): Promise<string | null> {
+  const key = `${characterId}/${pose}`;
+  const cached = mcpDataUrlCache.get(key);
+  if (cached) return cached;
+  if (!mcpSpriteLoader) return null;
+  try {
+    const dataUrl = await mcpSpriteLoader(characterId, pose);
+    if (dataUrl) {
+      if (mcpDataUrlCache.size > 160) {
+        const firstKey = mcpDataUrlCache.keys().next().value;
+        if (firstKey) mcpDataUrlCache.delete(firstKey);
+      }
+      mcpDataUrlCache.set(key, dataUrl);
+      return dataUrl;
+    }
+  } catch {
+    // ignore MCP load failure
+  }
+  return null;
+}
+
 export function getCrossPetImage(characterId: CrossPetCharacterId, pose: CrossPetPose): HTMLImageElement | null {
   if (typeof Image === 'undefined') return null;
   const key = `${characterId}/${pose}`;
@@ -270,30 +284,27 @@ export function getCrossPetImage(characterId: CrossPetCharacterId, pose: CrossPe
     img = new Image();
     fallbackStatus.set(key, 'loading');
     const primaryUrl = getCrossPetSpriteUrl(characterId, pose);
+    const loopbackOrigin = resolveLoopbackFallbackOrigin();
     img.onload = () => {
       fallbackStatus.set(key, 'ok');
     };
     img.onerror = () => {
-      if (!retriedLoopback.has(key) && !primaryUrl.startsWith('http://127.0.0.1:4318')) {
+      if (!retriedLoopback.has(key) && !primaryUrl.startsWith(loopbackOrigin)) {
         retriedLoopback.add(key);
         fallbackStatus.set(key, 'loading');
-        img!.src = `http://127.0.0.1:4318/sprites/crosspet/${characterId}/${pose}.webp`;
+        img!.src = `${loopbackOrigin}/sprites/crosspet/${characterId}/${pose}.webp`;
         return;
       }
       if (mcpSpriteLoader && !retriedMcp.has(key)) {
         retriedMcp.add(key);
         fallbackStatus.set(key, 'loading');
-        mcpSpriteLoader(characterId, pose)
-          .then((dataUrl) => {
-            if (dataUrl) {
-              img!.src = dataUrl;
-            } else {
-              fallbackStatus.set(key, 'missing');
-            }
-          })
-          .catch(() => {
+        void loadCrossPetSpriteViaMcp(characterId, pose).then((dataUrl) => {
+          if (dataUrl) {
+            img!.src = dataUrl;
+          } else {
             fallbackStatus.set(key, 'missing');
-          });
+          }
+        });
         return;
       }
       fallbackStatus.set(key, 'missing');

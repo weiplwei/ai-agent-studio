@@ -102,4 +102,65 @@ describe('TranscriptAdapter', () => {
 
     expect(events.some((e) => e.type === 'tool.completed' && e.toolError === 'Command failed')).toBe(true);
   });
+
+  it('preserves split multi-byte UTF-8 Chinese text, strips all reasoning keys, extracts >500-char apply_edits paths, and flags historical replay', () => {
+    const brainDir = makeTempBrain();
+    const convId = '33333333-3333-3333-3333-333333333333';
+    const logsDir = path.join(brainDir, convId, '.system_generated', 'logs');
+    fs.mkdirSync(logsDir, { recursive: true });
+    const txFile = path.join(logsDir, 'transcript.jsonl');
+
+    const pad = 'x'.repeat(600);
+    const rec = JSON.stringify({
+      step_index: 0,
+      source: 'MODEL',
+      type: 'PLANNER_RESPONSE',
+      status: 'DONE',
+      created_at: '2026-01-01T00:00:00Z',
+      reasoning: 'PRIVATE_REASONING_KEY',
+      thought: 'PRIVATE_THOUGHT_KEY',
+      chain_of_thought: 'PRIVATE_COT_KEY',
+      tool_calls: [
+        {
+          name: 'mcp_ink-q--agy-fast_fast_apply_edits',
+          args: {
+            edits: [
+              { path: 'src/first.ts', hunks: [{ target: pad, replacement: 'ok' }] },
+              { path: 'src/second-after-500.ts', hunks: [{ target: 'a', replacement: 'b' }] },
+            ],
+            focus: '中文多字节测试完成',
+          },
+        },
+      ],
+    });
+    const fullBuf = Buffer.from(`${rec}\n`, 'utf8');
+    // Split right in the middle of a 3-byte Chinese UTF-8 character
+    const zhIndex = fullBuf.indexOf(Buffer.from('中', 'utf8'));
+    expect(zhIndex).toBeGreaterThan(0);
+    fs.writeFileSync(txFile, fullBuf.subarray(0, zhIndex + 1));
+    // Backdate mtime so initial scan is classified as historical replay
+    const oldDate = new Date(Date.now() - 120_000);
+    fs.utimesSync(txFile, oldDate, oldDate);
+
+    const bus = new StudioEventBus();
+    const events: StudioEvent[] = [];
+    bus.on('studio_event', (ev: StudioEvent) => events.push(ev));
+
+    const adapter = new TranscriptAdapter({ brainDir, bus, pollIntervalMs: 10000 });
+    adapter.scanRecentTranscripts();
+    fs.appendFileSync(txFile, fullBuf.subarray(zhIndex + 1));
+    fs.utimesSync(txFile, oldDate, oldDate);
+    adapter.scanRecentTranscripts();
+
+    const serialized = JSON.stringify(events);
+    expect(serialized).not.toContain('PRIVATE_REASONING_KEY');
+    expect(serialized).not.toContain('PRIVATE_THOUGHT_KEY');
+    expect(serialized).not.toContain('PRIVATE_COT_KEY');
+    expect(serialized).toContain('中文多字节测试完成');
+    expect(serialized).not.toContain('\uFFFD');
+
+    const fileEv = events.find((e) => e.type === 'file.modified');
+    expect(fileEv?.modifiedFiles).toEqual(['src/first.ts', 'src/second-after-500.ts']);
+    expect(events.some((e) => e.isHistoricalReplay === true)).toBe(true);
+  });
 });

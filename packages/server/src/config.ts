@@ -1,8 +1,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { ModelRoutingPolicy, StudioSettings } from '@studio/shared';
 import { DEFAULT_MODEL_ROUTING_POLICY } from '@studio/shared';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export interface ServerConfig {
   host: string;
@@ -24,9 +27,9 @@ export function resolveRootDir(): string {
   // Works from repo src/dist, as well as self-contained plugin dist/ or sidecars/studio/
   const candidates = [
     process.cwd(),
-    path.resolve(import.meta.dirname, '..'),
-    path.resolve(import.meta.dirname, '..', '..'),
-    path.resolve(import.meta.dirname, '..', '..', '..'),
+    path.resolve(__dirname, '..'),
+    path.resolve(__dirname, '..', '..'),
+    path.resolve(__dirname, '..', '..', '..'),
   ];
   for (const dir of candidates) {
     if (fs.existsSync(path.join(dir, 'config', 'studio.default.json'))) {
@@ -36,12 +39,12 @@ export function resolveRootDir(): string {
   return process.cwd();
 }
 
-function resolveDefaultWebDistDir(rootDir: string): string {
+export function resolveDefaultWebDistDir(rootDir = resolveRootDir()): string {
   const envDir = process.env.STUDIO_WEB_DIST_DIR?.trim();
   const candidates = [
     envDir,
-    path.resolve(import.meta.dirname, '..', 'web'),
-    path.resolve(import.meta.dirname, '..', '..', 'web'),
+    path.resolve(__dirname, '..', 'web'),
+    path.resolve(__dirname, '..', '..', 'web'),
     path.join(rootDir, 'packages', 'web', 'dist'),
   ].filter((x): x is string => Boolean(x));
 
@@ -93,6 +96,8 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     historyLimit: overrides.historyLimit ?? (typeof studioJson.historyLimit === 'number' ? studioJson.historyLimit : 400),
     uiDefaults: {
       avatarStyle: uiDefaultsRaw.avatarStyle ?? 'crosspet',
+      backdropStyle: uiDefaultsRaw.backdropStyle,
+      sceneMode: uiDefaultsRaw.sceneMode,
       officeTheme: uiDefaultsRaw.officeTheme ?? 'warm_oak',
       dayNightMode: uiDefaultsRaw.dayNightMode ?? 'auto',
       weather: uiDefaultsRaw.weather ?? 'clear',
@@ -101,6 +106,7 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
       muted: uiDefaultsRaw.muted ?? true,
       showDecorProps: uiDefaultsRaw.showDecorProps ?? true,
       showPet: uiDefaultsRaw.showPet ?? true,
+      loungeStickerDir: uiDefaultsRaw.loungeStickerDir,
     },
     modelRouting: {
       ...DEFAULT_MODEL_ROUTING_POLICY,

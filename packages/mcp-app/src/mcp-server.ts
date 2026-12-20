@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
@@ -11,26 +12,104 @@ import {
 import type { StudioSnapshot } from '@studio/shared';
 import { bootStudioServer, HostLivenessGuard, matchLoungeSticker } from '@studio/server';
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_URI = 'ui://antigravity-studio/app.html';
-const STUDIO_HTTP_URL = process.env.STUDIO_HTTP_URL || 'http://127.0.0.1:4318';
+const STUDIO_HTTP_URL = (process.env.STUDIO_HTTP_URL || 'http://127.0.0.1:4318').replace(/\/+$/, '');
+
+function buildCspDomains(httpUrl: string): { connectDomains: string[]; resourceDomains: string[] } {
+  try {
+    const parsed = new URL(httpUrl);
+    const httpOrigin = parsed.origin;
+    const wsProto = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsOrigin = `${wsProto}//${parsed.host}`;
+    return {
+      connectDomains: [httpOrigin, wsOrigin],
+      resourceDomains: [httpOrigin],
+    };
+  } catch {
+    return {
+      connectDomains: ['http://127.0.0.1:4318', 'ws://127.0.0.1:4318'],
+      resourceDomains: ['http://127.0.0.1:4318'],
+    };
+  }
+}
 
 const RESOURCE_UI_META = {
   ui: {
     prefersBorder: false,
-    csp: {
-      connectDomains: ['http://127.0.0.1:4318', 'ws://127.0.0.1:4318'],
-      resourceDomains: ['http://127.0.0.1:4318'],
-    },
+    csp: buildCspDomains(STUDIO_HTTP_URL),
   },
 };
+
+const assetDataUrlCache = new Map<string, string>();
+
+function readAssetDataUrl(filePath: string, mimeType = 'image/webp'): string | null {
+  const cached = assetDataUrlCache.get(filePath);
+  if (cached) return cached;
+  try {
+    const b64 = fs.readFileSync(filePath).toString('base64');
+    const url = `data:${mimeType};base64,${b64}`;
+    if (assetDataUrlCache.size >= 120) {
+      const oldest = assetDataUrlCache.keys().next().value;
+      if (oldest) assetDataUrlCache.delete(oldest);
+    }
+    assetDataUrlCache.set(filePath, url);
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+function isAllowedMutation(reqPath: string, method: string): boolean {
+  if (/^\/api\/roster\/[A-Za-z0-9_-]+$/.test(reqPath)) {
+    return method === 'POST' || method === 'PATCH';
+  }
+  if (reqPath === '/api/settings') {
+    return method === 'POST' || method === 'PATCH';
+  }
+  if (reqPath === '/api/model-routing') {
+    return method === 'PUT' || method === 'POST';
+  }
+  if (
+    reqPath === '/api/mode' ||
+    reqPath === '/api/demo/trigger' ||
+    reqPath === '/api/projects' ||
+    reqPath === '/api/projects/switch' ||
+    reqPath === '/api/tasks' ||
+    /^\/api\/projects\/[A-Za-z0-9_-]+\/archive$/.test(reqPath) ||
+    /^\/api\/tasks\/[A-Za-z0-9_-]+\/dispatch$/.test(reqPath)
+  ) {
+    return method === 'POST';
+  }
+  if (/^\/api\/tasks\/[A-Za-z0-9_-]+$/.test(reqPath)) {
+    return method === 'PATCH' || method === 'DELETE';
+  }
+  return false;
+}
+
+function isAllowedQuery(reqPath: string): boolean {
+  return /^\/api\/git\/[A-Za-z0-9_-]+$/.test(reqPath) || reqPath === '/api/lounge-stickers';
+}
+
+function injectBootScript(html: string): string {
+  const payload = JSON.stringify({
+    isSidecar: false,
+    origin: STUDIO_HTTP_URL,
+  }).replace(/</g, '\\u003c');
+  const script = `<script>window.__STUDIO_BOOT__=${payload};</script>`;
+  if (html.includes('</head>')) {
+    return html.replace('</head>', `  ${script}\n  </head>`);
+  }
+  return `${script}\n${html}`;
+}
 
 function resolveCrossPetSpriteFile(characterId: string, pose: string): string | null {
   if (!/^[a-z0-9-]+$/i.test(characterId) || !/^[a-z0-9_-]+$/i.test(pose)) {
     return null;
   }
   const roots = [
-    path.resolve(import.meta.dirname, '..', 'web', 'sprites', 'crosspet'),
-    path.resolve(import.meta.dirname, '..', '..', 'web', 'public', 'sprites', 'crosspet'),
+    path.resolve(__dirname, '..', 'web', 'sprites', 'crosspet'),
+    path.resolve(__dirname, '..', '..', 'web', 'public', 'sprites', 'crosspet'),
     path.resolve(process.cwd(), 'packages', 'web', 'public', 'sprites', 'crosspet'),
   ];
   for (const root of roots) {
@@ -59,8 +138,8 @@ function resolvePetSpriteFile(petId: string): string | null {
   const safe = String(petId || '').trim();
   if (!VALID_PET_IDS.has(safe)) return null;
   const roots = [
-    path.resolve(import.meta.dirname, '..', 'web', 'sprites', 'pets'),
-    path.resolve(import.meta.dirname, '..', '..', 'web', 'public', 'sprites', 'pets'),
+    path.resolve(__dirname, '..', 'web', 'sprites', 'pets'),
+    path.resolve(__dirname, '..', '..', 'web', 'public', 'sprites', 'pets'),
     path.resolve(process.cwd(), 'packages', 'web', 'public', 'sprites', 'pets'),
   ];
   for (const root of roots) {
@@ -78,14 +157,18 @@ const VALID_BACKDROP_THEMES = new Set([
   'dollhouse_night',
   'dollhouse_club_day',
   'dollhouse_club_night',
+  'dollhouse_roof_day',
+  'dollhouse_roof_night',
+  'dollhouse_dorm_day',
+  'dollhouse_dorm_night',
 ]);
 
 function resolveStudioBackdropFile(theme: string): string | null {
   const safeTheme = String(theme || '').trim();
   if (!VALID_BACKDROP_THEMES.has(safeTheme)) return null;
   const roots = [
-    path.resolve(import.meta.dirname, '..', 'web', 'studio-bg'),
-    path.resolve(import.meta.dirname, '..', '..', 'web', 'public', 'studio-bg'),
+    path.resolve(__dirname, '..', 'web', 'studio-bg'),
+    path.resolve(__dirname, '..', '..', 'web', 'public', 'studio-bg'),
     path.resolve(process.cwd(), 'packages', 'web', 'public', 'studio-bg'),
   ];
   for (const root of roots) {
@@ -101,8 +184,8 @@ let embeddedServer: BootedServer | null = null;
 function resolveSingleFileHtmlPath(): string | null {
   const candidates = [
     process.env.STUDIO_APP_HTML,
-    path.resolve(import.meta.dirname, '..', 'web', 'dist-single', 'index.html'),
-    path.resolve(import.meta.dirname, '..', '..', 'web', 'dist-single', 'index.html'),
+    path.resolve(__dirname, '..', 'web', 'dist-single', 'index.html'),
+    path.resolve(__dirname, '..', '..', 'web', 'dist-single', 'index.html'),
     path.resolve(process.cwd(), 'packages', 'web', 'dist-single', 'index.html'),
   ].filter((x): x is string => Boolean(x));
 
@@ -212,7 +295,7 @@ async function main(): Promise<void> {
   });
 
   const server = new Server(
-    { name: 'ai-agent-studio', version: '1.0.0' },
+    { name: 'ai-agent-studio', version: '1.0.6' },
     {
       capabilities: {
         tools: {},
@@ -252,7 +335,7 @@ async function main(): Promise<void> {
         ],
       };
     }
-    const html = fs.readFileSync(htmlPath, 'utf8');
+    const html = injectBootScript(fs.readFileSync(htmlPath, 'utf8'));
     return {
       contents: [
         {
@@ -301,13 +384,28 @@ async function main(): Promise<void> {
         {
           name: 'studio_mutate',
           title: 'Mutate Studio State',
-          description: 'App-only proxy tool for roster outfit/settings/mode updates when sandbox fetch is restricted',
+          description: 'App-only proxy tool for roster/settings/mode/project/task updates when sandbox fetch is restricted',
           inputSchema: {
             type: 'object',
             properties: {
               path: { type: 'string' },
               method: { type: 'string' },
               body: { type: 'object' },
+            },
+            required: ['path'],
+          },
+          _meta: {
+            ui: { visibility: ['app'] },
+          },
+        },
+        {
+          name: 'studio_query',
+          title: 'Read-Only Studio Query',
+          description: 'App-only proxy tool for read-only /api/git/:id and /api/lounge-stickers queries',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              path: { type: 'string' },
             },
             required: ['path'],
           },
@@ -388,31 +486,31 @@ async function main(): Promise<void> {
     if (name === 'studio_get_pet_sprite') {
       const args = (req.params.arguments ?? {}) as { petId?: string };
       const filePath = resolvePetSpriteFile(String(args.petId ?? 'shiba'));
-      if (!filePath) {
+      const dataUrl = filePath ? readAssetDataUrl(filePath, 'image/webp') : null;
+      if (!dataUrl) {
         return {
           content: [{ type: 'text', text: 'Pet sprite not found' }],
           structuredContent: { ok: false, dataUrl: null },
         };
       }
-      const b64 = fs.readFileSync(filePath).toString('base64');
       return {
         content: [{ type: 'text', text: 'OK' }],
-        structuredContent: { ok: true, dataUrl: `data:image/webp;base64,${b64}` },
+        structuredContent: { ok: true, dataUrl },
       };
     }
     if (name === 'studio_get_backdrop') {
       const args = (req.params.arguments ?? {}) as { theme?: string };
       const filePath = resolveStudioBackdropFile(String(args.theme ?? 'warm_oak'));
-      if (!filePath) {
+      const dataUrl = filePath ? readAssetDataUrl(filePath, 'image/webp') : null;
+      if (!dataUrl) {
         return {
           content: [{ type: 'text', text: 'Backdrop not found' }],
           structuredContent: { ok: false, dataUrl: null },
         };
       }
-      const b64 = fs.readFileSync(filePath).toString('base64');
       return {
         content: [{ type: 'text', text: 'OK' }],
-        structuredContent: { ok: true, dataUrl: `data:image/webp;base64,${b64}` },
+        structuredContent: { ok: true, dataUrl },
       };
     }
     if (name === 'studio_get_lounge_sticker') {
@@ -422,7 +520,11 @@ async function main(): Promise<void> {
         supervisor?: string;
         slackingKind?: string;
       };
-      const configuredDir = embeddedServer?.engine.getSettings().loungeStickerDir;
+      let configuredDir = embeddedServer?.engine.getSettings().loungeStickerDir;
+      if (configuredDir === undefined && !embeddedServer) {
+        const remote = await fetchStudioState();
+        configuredDir = remote.snapshot?.settings.loungeStickerDir;
+      }
       const matched = matchLoungeSticker(
         {
           action: String(args.action ?? ''),
@@ -438,14 +540,20 @@ async function main(): Promise<void> {
           structuredContent: { ok: false, name: null, isAnimated: false, dataUrl: null },
         };
       }
-      const b64 = fs.readFileSync(matched.fullPath).toString('base64');
+      const dataUrl = readAssetDataUrl(matched.fullPath, matched.mimeType);
+      if (!dataUrl) {
+        return {
+          content: [{ type: 'text', text: 'Failed to read lounge sticker' }],
+          structuredContent: { ok: false, name: null, isAnimated: false, dataUrl: null },
+        };
+      }
       return {
         content: [{ type: 'text', text: 'OK' }],
         structuredContent: {
           ok: true,
           name: matched.name,
           isAnimated: matched.isAnimated,
-          dataUrl: `data:${matched.mimeType};base64,${b64}`,
+          dataUrl,
         },
       };
     }
@@ -454,36 +562,60 @@ async function main(): Promise<void> {
       const characterId = String(args.characterId ?? '').trim();
       const pose = String(args.pose ?? 'idle').trim() || 'idle';
       const filePath = resolveCrossPetSpriteFile(characterId, pose);
-      if (!filePath) {
+      const dataUrl = filePath ? readAssetDataUrl(filePath, 'image/webp') : null;
+      if (!dataUrl) {
         return {
           content: [{ type: 'text', text: `Sprite not found: ${characterId}/${pose}` }],
           structuredContent: { ok: false, dataUrl: null },
         };
       }
-      const b64 = fs.readFileSync(filePath).toString('base64');
       return {
         content: [{ type: 'text', text: 'OK' }],
-        structuredContent: { ok: true, dataUrl: `data:image/webp;base64,${b64}` },
+        structuredContent: { ok: true, dataUrl },
       };
+    }
+    if (name === 'studio_query') {
+      await ensureEmbeddedServerStarted();
+      const args = (req.params.arguments ?? {}) as { path?: string };
+      const reqPath = String(args.path ?? '').trim();
+      if (!isAllowedQuery(reqPath)) {
+        return {
+          content: [{ type: 'text', text: `Forbidden query path: ${reqPath}` }],
+          structuredContent: { ok: false, error: `Forbidden path: ${reqPath}` },
+        };
+      }
+      try {
+        const resp = await fetch(`${STUDIO_HTTP_URL}${reqPath}`);
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          return {
+            content: [{ type: 'text', text: `HTTP ${resp.status}` }],
+            structuredContent: { ok: false, error: `HTTP ${resp.status}` },
+          };
+        }
+        return {
+          content: [{ type: 'text', text: 'OK' }],
+          structuredContent: { ok: true, data },
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Query failed';
+        return {
+          content: [{ type: 'text', text: msg }],
+          structuredContent: { ok: false, error: msg },
+        };
+      }
     }
     if (name === 'studio_mutate') {
       await ensureEmbeddedServerStarted();
       const args = (req.params.arguments ?? {}) as { path?: string; method?: string; body?: unknown };
       const reqPath = String(args.path ?? '').trim();
-      const allowedPath =
-        /^\/api\/roster\/[A-Za-z0-9_-]+$/.test(reqPath) ||
-        reqPath === '/api/settings' ||
-        reqPath === '/api/mode' ||
-        reqPath === '/api/demo/trigger' ||
-        reqPath === '/api/projects/switch' ||
-        reqPath === '/api/model-routing';
-      if (!allowedPath) {
+      const method = String(args.method || 'POST').toUpperCase();
+      if (!isAllowedMutation(reqPath, method)) {
         return {
-          content: [{ type: 'text', text: `Forbidden mutation path: ${reqPath}` }],
-          structuredContent: { ok: false, error: `Forbidden path: ${reqPath}` },
+          content: [{ type: 'text', text: `Forbidden mutation: ${method} ${reqPath}` }],
+          structuredContent: { ok: false, error: `Forbidden mutation: ${method} ${reqPath}` },
         };
       }
-      const method = String(args.method || 'POST').toUpperCase();
       try {
         const resp = await fetch(`${STUDIO_HTTP_URL}${reqPath}`, {
           method,

@@ -1,9 +1,10 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
-const rootDir = path.resolve(import.meta.dirname, '..');
+const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const pluginSrcDir = path.join(rootDir, 'plugin', 'antigravity-studio');
 const distPluginDir = path.join(rootDir, 'dist-plugin');
 const distReleaseDir = path.join(rootDir, 'dist-release');
@@ -15,6 +16,104 @@ const webSingleHtml = path.join(rootDir, 'packages', 'web', 'dist-single', 'inde
 if (!fs.existsSync(path.join(webDistDir, 'index.html')) || !fs.existsSync(webSingleHtml)) {
   throw new Error('Missing web build artifacts. Run `npm run build` before `npm run package:plugin`.');
 }
+
+const REQUIRED_BACKDROPS = [
+  'warm_oak',
+  'mint_studio',
+  'sunset_loft',
+  'dollhouse_day',
+  'dollhouse_night',
+  'dollhouse_club_day',
+  'dollhouse_club_night',
+  'dollhouse_roof_day',
+  'dollhouse_roof_night',
+  'dollhouse_dorm_day',
+  'dollhouse_dorm_night',
+];
+const REQUIRED_PETS = [
+  'shiba',
+  'husky',
+  'golden',
+  'ragdoll',
+  'calico',
+  'british_blue',
+  'orange_tabby',
+  'penguin',
+];
+for (const theme of REQUIRED_BACKDROPS) {
+  const f = path.join(webDistDir, 'studio-bg', `${theme}.webp`);
+  if (!fs.existsSync(f)) {
+    throw new Error(`Missing required backdrop asset in web dist: ${f}. Run \`npm run build\` first.`);
+  }
+}
+for (const pet of REQUIRED_PETS) {
+  const f = path.join(webDistDir, 'sprites', 'pets', `${pet}.webp`);
+  if (!fs.existsSync(f)) {
+    throw new Error(`Missing required pet sprite asset in web dist: ${f}. Run \`npm run build\` first.`);
+  }
+}
+
+const ACTIVE_CROSSPET_DIRS = new Set([
+  'gemini',
+  'gemini-magician',
+  'claude',
+  'claude-saint',
+  'deepseek',
+  'deepseek-hoodie',
+  'deepseek-knit',
+  'deepseek-pajamas',
+  'deepseek-winter',
+  'gpt',
+  'gpt-astra',
+  'gpt-onesie',
+  'kimi',
+  'grok',
+  'glm',
+  'doubao',
+  'qwen',
+  'minimax',
+]);
+const ACTIVE_CROSSPET_POSES = new Set([
+  'idle',
+  'idle-blink',
+  'idle-2',
+  'writing',
+  'reading',
+  'reading-2',
+  'searching',
+  'running',
+  'thinking',
+  'delegating',
+  'asking',
+  'oops',
+  'happy',
+  'happy-2',
+  'sleeping',
+  'sleeping-2',
+  'bye',
+  'yawn',
+  'drink',
+  'stretch',
+  'hum',
+  'edge_left_peek',
+  'edge_right_peek',
+  'surprised',
+  'roll_call',
+  'dizzy',
+  'sulk',
+  'puffed',
+  'annoyed',
+  'swamped_left',
+  'swamped_right',
+  'redhot',
+  'pat',
+  'pat-2',
+  'coaxed',
+  'forgiven',
+  'sorry',
+  'proud',
+  'float',
+]);
 
 fs.rmSync(distPluginDir, { recursive: true, force: true });
 fs.mkdirSync(distPluginDir, { recursive: true });
@@ -77,6 +176,34 @@ for (const docFile of ['README.md', 'README.en.md', 'LICENSE', 'THIRD_PARTY_NOTI
 
 copyDirDereferenced(path.join(rootDir, 'config'), path.join(distPluginDir, 'config'));
 copyDirDereferenced(webDistDir, path.join(distPluginDir, 'web'));
+
+// Prune unreferenced CrossPet directories (e.g. egg-*) and unused pose files inside the release bundle only
+// while preserving LICENSE.md (CC BY-NC-SA 4.0) and leaving source assets untouched in git.
+const bundledCrosspetDir = path.join(distPluginDir, 'web', 'sprites', 'crosspet');
+let prunedFiles = 0;
+let prunedDirs = 0;
+if (fs.existsSync(bundledCrosspetDir)) {
+  for (const entry of fs.readdirSync(bundledCrosspetDir, { withFileTypes: true })) {
+    const entryPath = path.join(bundledCrosspetDir, entry.name);
+    if (entry.isDirectory()) {
+      if (!ACTIVE_CROSSPET_DIRS.has(entry.name)) {
+        fs.rmSync(entryPath, { recursive: true, force: true });
+        prunedDirs += 1;
+        continue;
+      }
+      for (const file of fs.readdirSync(entryPath, { withFileTypes: true })) {
+        if (!file.isFile()) continue;
+        const ext = path.extname(file.name).toLowerCase();
+        const base = path.basename(file.name, ext);
+        if (ext !== '.webp' || !ACTIVE_CROSSPET_POSES.has(base)) {
+          fs.rmSync(path.join(entryPath, file.name), { force: true });
+          prunedFiles += 1;
+        }
+      }
+    }
+  }
+}
+console.log(`[package:plugin] Pruned ${prunedDirs} unused CrossPet dirs and ${prunedFiles} unused pose/meta files (LICENSE.md preserved).`);
 fs.mkdirSync(path.join(distPluginDir, 'web', 'dist-single'), { recursive: true });
 fs.copyFileSync(webSingleHtml, path.join(distPluginDir, 'web', 'dist-single', 'index.html'));
 // Static self-contained view entrypoint inside sidecars/studio/ for SafeContentFrame & AGY Market validation

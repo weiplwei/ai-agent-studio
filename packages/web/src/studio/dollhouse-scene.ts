@@ -445,6 +445,10 @@ export function planDollhouseIdleZones(
  * OR downstairs in B1 Underground Club, never in both simultaneously.
  * Live agents ALWAYS stay in Main Building.
  */
+export type DollhouseFloor = -2 | -1 | 0 | 1 | 2 | 3 | 4;
+export type DollhouseArea = 'main' | 'roof' | 'club' | 'dorm';
+export type AreaGatherMode = 'auto' | 'main' | 'roof' | 'club' | 'dorm' | 'empty_club';
+
 export type ClubAttendanceMode = 'auto' | 'all' | 'empty';
 
 const AUTO_CLUB_RATIOS = [0.65, 0.45, 0.85, 0, 0.6, 1, 0.35, 0.75] as const;
@@ -522,8 +526,107 @@ export function hitTestDollhouseClubPortal(worldX: number, worldY: number): bool
   );
 }
 
+const AUTO_AREA_PLANS: Array<{ club: number; roof: number; dorm: number }> = [
+  { club: 4, roof: 2, dorm: 1 },
+  { club: 2, roof: 2, dorm: 2 },
+  { club: 6, roof: 1, dorm: 1 },
+  { club: 0, roof: 3, dorm: 2 },
+  { club: 4, roof: 1, dorm: 2 },
+  { club: 8, roof: 1, dorm: 0 },
+  { club: 2, roof: 3, dorm: 3 },
+  { club: 0, roof: 1, dorm: 2 },
+];
+
+/**
+ * Distributes employees strictly across 4 pairwise-disjoint areas (Zero-Cloning):
+ * live working agents ALWAYS stay in Main Building.
+ */
+export function splitIdleAcrossAreas(
+  actors: Array<{
+    key: string;
+    department: DepartmentId;
+    isLive: boolean;
+    manualFloor: DollhouseArea | null;
+  }>,
+  rotationTick: number,
+  gatherMode: AreaGatherMode = 'auto',
+): {
+  mainKeys: Set<string>;
+  roofKeys: Set<string>;
+  clubKeys: Set<string>;
+  dormKeys: Set<string>;
+} {
+  const mainKeys = new Set<string>();
+  const roofKeys = new Set<string>();
+  const clubKeys = new Set<string>();
+  const dormKeys = new Set<string>();
+
+  const idlePool: typeof actors = [];
+  for (const a of actors) {
+    if (a.isLive) {
+      mainKeys.add(a.key);
+    } else if (a.manualFloor === 'main') {
+      mainKeys.add(a.key);
+    } else if (a.manualFloor === 'roof') {
+      roofKeys.add(a.key);
+    } else if (a.manualFloor === 'club') {
+      clubKeys.add(a.key);
+    } else if (a.manualFloor === 'dorm') {
+      dormKeys.add(a.key);
+    } else {
+      idlePool.push(a);
+    }
+  }
+
+  const n = idlePool.length;
+  if (n > 0) {
+    if (gatherMode === 'roof') {
+      for (const a of idlePool) roofKeys.add(a.key);
+    } else if (gatherMode === 'club') {
+      for (const a of idlePool) clubKeys.add(a.key);
+    } else if (gatherMode === 'dorm') {
+      for (const a of idlePool) dormKeys.add(a.key);
+    } else if (gatherMode === 'main') {
+      for (const a of idlePool) mainKeys.add(a.key);
+    } else {
+      const idxP = ((rotationTick % AUTO_AREA_PLANS.length) + AUTO_AREA_PLANS.length) % AUTO_AREA_PLANS.length;
+      const plan = AUTO_AREA_PLANS[idxP];
+      const shift = ((rotationTick % n) + n) % n;
+      const rotated = [...idlePool.slice(shift), ...idlePool.slice(0, shift)];
+
+      // Never auto-send a solo 1-person club (keep club count 0 or >= 2 when possible)
+      let wantClub =
+        gatherMode === 'empty_club' ? 0 : Math.max(0, plan.club - clubKeys.size);
+      if (wantClub === 1) wantClub = 0;
+      if (clubKeys.size + wantClub === 1 && wantClub > 0) wantClub = 0;
+      if (wantClub > rotated.length) wantClub = rotated.length >= 2 ? rotated.length : 0;
+
+      let cursor = 0;
+      for (let i = 0; i < wantClub && cursor < rotated.length; i += 1) {
+        clubKeys.add(rotated[cursor++].key);
+      }
+
+      const wantRoof = Math.max(0, plan.roof - roofKeys.size);
+      for (let i = 0; i < wantRoof && cursor < rotated.length; i += 1) {
+        roofKeys.add(rotated[cursor++].key);
+      }
+
+      const wantDorm = Math.max(0, plan.dorm - dormKeys.size);
+      for (let i = 0; i < wantDorm && cursor < rotated.length; i += 1) {
+        dormKeys.add(rotated[cursor++].key);
+      }
+
+      while (cursor < rotated.length) {
+        mainKeys.add(rotated[cursor++].key);
+      }
+    }
+  }
+
+  return { mainKeys, roofKeys, clubKeys, dormKeys };
+}
+
 export function getDollhouseFloorCamera(
-  floor: -1 | 0 | 1 | 2 | 3,
+  floor: DollhouseFloor,
   viewW: number,
   viewH: number,
   isDemo: boolean,
@@ -533,7 +636,7 @@ export function getDollhouseFloorCamera(
   const bottomPad = viewW < 860 ? 84 : 76;
   const availH = Math.max(220, viewH - topPad - bottomPad);
 
-  if (floor === 0 || floor === -1) {
+  if (floor === 0 || floor === -1 || floor === -2 || floor === 4) {
     const zoom = Math.max(
       0.28,
       Math.min(1.18, Math.min(safeW / DOLLHOUSE_BOUNDS.width, availH / DOLLHOUSE_BOUNDS.height)),
@@ -1093,88 +1196,6 @@ export function renderDollhouseScene(
   const subTxt =
     clubPlayerCount > 0 ? `🔥 ${clubPlayerCount} 人激战中 · 点击下楼` : '🌙 暂无人游玩 · 点击进入';
   ctx.fillText(subTxt, cx, cp.y + floatOff + 30);
-
-  ctx.restore();
-}
-
-/** Cozy animated Mochi Shiba frolicking on the 1F flower lawn meadow (0 tokens). */
-export function renderDollhousePet(
-  ctx: CanvasRenderingContext2D,
-  nowMs: number,
-  reducedMotion: boolean,
-): void {
-  const patrol = reducedMotion ? 0 : Math.sin(nowMs * 0.0009) * 26;
-  const bob = reducedMotion ? 0 : Math.sin(nowMs * 0.0045) * 1.6;
-  const baseX = -46 + patrol;
-  const baseY = 408;
-  const x = baseX;
-  const y = baseY + bob;
-  const facingRight = reducedMotion ? true : Math.cos(nowMs * 0.0009) >= 0;
-
-  ctx.save();
-  ctx.fillStyle = 'rgba(61, 44, 33, 0.2)';
-  ctx.beginPath();
-  ctx.ellipse(baseX, baseY + 7, 13, 5.5, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.translate(x, y);
-  if (facingRight) ctx.scale(-1, 1);
-
-  // Shiba body & cream belly
-  ctx.strokeStyle = '#6B4226';
-  ctx.lineWidth = 1.6;
-  ctx.fillStyle = '#F4A261';
-  ctx.beginPath();
-  ctx.ellipse(2, 0, 11, 7.5, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  // Head
-  ctx.beginPath();
-  ctx.arc(-7, -6, 8, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  // Pointed ears
-  ctx.beginPath();
-  ctx.moveTo(-12, -11);
-  ctx.lineTo(-10, -19);
-  ctx.lineTo(-6, -13);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.beginPath();
-  ctx.moveTo(-6, -12);
-  ctx.lineTo(-2, -19);
-  ctx.lineTo(0, -11);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-
-  // Cream cheeks & snout
-  ctx.fillStyle = '#FFF5E4';
-  ctx.beginPath();
-  ctx.ellipse(-8, -3.5, 5.5, 3.6, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Eyes & nose
-  ctx.fillStyle = '#2B2D42';
-  ctx.beginPath();
-  ctx.arc(-10, -6.8, 1.3, 0, Math.PI * 2);
-  ctx.arc(-5, -6.8, 1.3, 0, Math.PI * 2);
-  ctx.arc(-7.6, -4.4, 1.2, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Wagging curled tail
-  const tailWag = reducedMotion ? 0 : Math.sin(nowMs * 0.012) * 2.5;
-  ctx.strokeStyle = '#F4A261';
-  ctx.lineWidth = 3.2;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(11, -1);
-  ctx.quadraticCurveTo(18, -7 + tailWag, 15, -12 + tailWag);
-  ctx.stroke();
 
   ctx.restore();
 }

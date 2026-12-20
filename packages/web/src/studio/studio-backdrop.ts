@@ -1,5 +1,5 @@
 import type { OfficeTheme } from '@studio/shared';
-import { resolveCrossPetBaseUrl } from './crosspet-sprites.js';
+import { resolveApiBase, resolveLoopbackFallbackOrigin } from './api-base.js';
 
 export const BACKDROP_BOUNDS = {
   x: -772,
@@ -18,7 +18,11 @@ export type AnyBackdropKey =
   | 'dollhouse_day'
   | 'dollhouse_night'
   | 'dollhouse_club_day'
-  | 'dollhouse_club_night';
+  | 'dollhouse_club_night'
+  | 'dollhouse_roof_day'
+  | 'dollhouse_roof_night'
+  | 'dollhouse_dorm_day'
+  | 'dollhouse_dorm_night';
 
 export type McpBackdropLoader = (theme: AnyBackdropKey) => Promise<string | null>;
 let mcpBackdropLoader: McpBackdropLoader | null = null;
@@ -41,7 +45,7 @@ export function registerMcpBackdropLoader(loader: McpBackdropLoader | null): voi
 }
 
 export function getStudioBackdropUrl(theme: AnyBackdropKey): string {
-  const base = resolveCrossPetBaseUrl();
+  const base = resolveApiBase();
   return `${base}/studio-bg/${theme}.webp`;
 }
 
@@ -57,14 +61,15 @@ export function getStudioBackdropImage(theme: AnyBackdropKey): HTMLImageElement 
     img = new Image();
     backdropStatus.set(theme, 'loading');
     const primaryUrl = getStudioBackdropUrl(theme);
+    const loopbackOrigin = resolveLoopbackFallbackOrigin();
     img.onload = () => {
       backdropStatus.set(theme, 'ok');
     };
     img.onerror = () => {
-      if (!retriedLoopback.has(theme) && !primaryUrl.startsWith('http://127.0.0.1:4318')) {
+      if (!retriedLoopback.has(theme) && !primaryUrl.startsWith(loopbackOrigin)) {
         retriedLoopback.add(theme);
         backdropStatus.set(theme, 'loading');
-        img!.src = `http://127.0.0.1:4318/studio-bg/${theme}.webp`;
+        img!.src = `${loopbackOrigin}/studio-bg/${theme}.webp`;
         return;
       }
       if (mcpBackdropLoader && !retriedMcp.has(theme)) {
@@ -101,4 +106,12 @@ export function getDollhouseBackdropImage(isNight: boolean): HTMLImageElement | 
 
 export function getClubBackdropImage(isNight: boolean): HTMLImageElement | null {
   return getStudioBackdropImage(isNight ? 'dollhouse_club_night' : 'dollhouse_club_day');
+}
+
+export function getRoofBackdropImage(isNight: boolean): HTMLImageElement | null {
+  return getStudioBackdropImage(isNight ? 'dollhouse_roof_night' : 'dollhouse_roof_day');
+}
+
+export function getDormBackdropImage(isNight: boolean): HTMLImageElement | null {
+  return getStudioBackdropImage(isNight ? 'dollhouse_dorm_night' : 'dollhouse_dorm_day');
 }

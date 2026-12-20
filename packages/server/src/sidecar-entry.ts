@@ -1,5 +1,10 @@
+import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { bootStudioServer, HostLivenessGuard } from './index.js';
+import { resolveDefaultWebDistDir } from './config.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 function resolveSidecarPort(): number {
   const raw =
@@ -13,17 +18,38 @@ function resolveSidecarPort(): number {
 
 async function main(): Promise<void> {
   const port = resolveSidecarPort();
-  const webDistDir = process.env.STUDIO_WEB_DIST_DIR || path.resolve(import.meta.dirname, '..', '..', 'web');
+  const bundledCandidate = path.resolve(__dirname, '..', '..', 'web');
+  const webDistDir =
+    process.env.STUDIO_WEB_DIST_DIR ||
+    (fs.existsSync(path.join(bundledCandidate, 'index.html'))
+      ? bundledCandidate
+      : resolveDefaultWebDistDir());
 
-  const booted = await bootStudioServer({
-    host: '127.0.0.1',
-    port,
-    extraPorts: port !== 4318 ? [4318] : [],
-    hostBound: true,
-    preferSingleFileHtml: true,
-    sidecarToken: process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN || '',
-    webDistDir,
-  });
+  let booted: Awaited<ReturnType<typeof bootStudioServer>>;
+  try {
+    booted = await bootStudioServer({
+      host: '127.0.0.1',
+      port,
+      extraPorts: port !== 4318 ? [4318] : [],
+      hostBound: true,
+      preferSingleFileHtml: true,
+      sidecarToken: process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN || '',
+      webDistDir,
+    });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'EADDRINUSE') {
+      try {
+        const resp = await fetch(`http://127.0.0.1:${port}/api/health`);
+        if (resp.ok) {
+          console.log(`[antigravity-studio/sidecar] reusing healthy server on http://127.0.0.1:${port}`);
+          process.exit(0);
+        }
+      } catch {
+        // fall through to fatal error
+      }
+    }
+    throw err;
+  }
 
   console.log(
     `[antigravity-studio/sidecar] listening on http://${booted.serverHandle.host}:${booted.serverHandle.port}`,

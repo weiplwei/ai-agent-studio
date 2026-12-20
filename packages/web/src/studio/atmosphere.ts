@@ -185,12 +185,14 @@ export function renderWeather(
   particles: WeatherParticle[],
   w: number,
   h: number,
+  dt = 1 / 60,
 ): void {
   if (weather === 'clear') return;
+  const step = Math.min(2.5, Math.max(0.25, dt * 60));
   ctx.save();
   for (const p of particles) {
-    p.x += weather === 'rain' ? p.vx * 1.4 : p.vx * 0.5;
-    p.y += weather === 'rain' ? p.vy * 3.2 : p.vy * 0.55;
+    p.x += (weather === 'rain' ? p.vx * 1.4 : p.vx * 0.5) * step;
+    p.y += (weather === 'rain' ? p.vy * 3.2 : p.vy * 0.55) * step;
     if (p.y > h) {
       p.y = -10;
       p.x = Math.random() * w;
@@ -237,13 +239,18 @@ export function spawnCelebrationConfetti(cx: number, cy: number): ConfettiPiece[
   return pieces;
 }
 
-export function renderConfetti(ctx: CanvasRenderingContext2D, pieces: ConfettiPiece[]): ConfettiPiece[] {
+export function renderConfetti(
+  ctx: CanvasRenderingContext2D,
+  pieces: ConfettiPiece[],
+  dt = 1 / 60,
+): ConfettiPiece[] {
+  const step = Math.min(2.5, Math.max(0.25, dt * 60));
   const alive: ConfettiPiece[] = [];
   for (const c of pieces) {
-    c.x += c.vx;
-    c.y += c.vy;
-    c.vy += 0.12;
-    c.life -= 0.016;
+    c.x += c.vx * step;
+    c.y += c.vy * step;
+    c.vy += 0.12 * step;
+    c.life -= 0.016 * step;
     if (c.life <= 0) continue;
     ctx.save();
     ctx.globalAlpha = Math.max(0, c.life);

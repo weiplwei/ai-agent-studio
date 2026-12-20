@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
 import type { CrossPetCharacterId } from '@studio/shared';
 import {
-  getCrossPetSpriteUrl,
   resolveSafePoseForCharacter,
   type CrossPetPose,
 } from '../studio/crosspet-sprites.js';
 import type { LoungeActionKind, SlackingKind } from '../studio/lounge-antics.js';
+import { CrossPetImg } from './CrossPetImg.js';
 
 export interface LoungeTheaterScene {
   id: number;
@@ -80,19 +80,18 @@ export const LoungeTheaterPopup: React.FC<LoungeTheaterPopupProps> = ({ scene, o
           <div className="lounge-theater-fallback">
             {scene.supervisorCrosspetId && scene.kind === 'whip' && (
               <>
-                <img
-                  src={getCrossPetSpriteUrl(
-                    scene.supervisorCrosspetId,
-                    resolveSafePoseForCharacter(scene.supervisorCrosspetId, 'delegating'),
-                  )}
+                <CrossPetImg
+                  characterId={scene.supervisorCrosspetId}
+                  pose={resolveSafePoseForCharacter(scene.supervisorCrosspetId, 'delegating')}
                   alt={scene.partnerName || '上司'}
                   className="lounge-theater-sprite"
                 />
                 <span style={{ fontSize: 18, alignSelf: 'center' }} aria-hidden="true">⚡</span>
               </>
             )}
-            <img
-              src={getCrossPetSpriteUrl(targetId, safeFallbackPose)}
+            <CrossPetImg
+              characterId={targetId}
+              pose={safeFallbackPose}
               alt={scene.actorName}
               className={`lounge-theater-sprite ${scene.kind === 'noodle_dance' ? 'theater-dance-bounce' : ''}`}
             />

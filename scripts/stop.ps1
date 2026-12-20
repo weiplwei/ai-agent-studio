@@ -9,14 +9,26 @@ if (-not (Test-Path $pidFile)) {
   exit 0
 }
 
-$targetPid = (Get-Content $pidFile -ErrorAction SilentlyContinue | Select-Object -First 1)
-if ($targetPid) {
-  $proc = Get-Process -Id $targetPid -ErrorAction SilentlyContinue
-  if ($proc) {
-    Stop-Process -Id $targetPid -Force
-    Write-Host "Stopped AI Agent Studio (PID $targetPid)." -ForegroundColor Green
-  } else {
-    Write-Host "Process $targetPid is no longer running." -ForegroundColor Yellow
+$rawLine = (Get-Content $pidFile -ErrorAction SilentlyContinue | Select-Object -First 1)
+if ($rawLine) {
+  $targetPid = 0
+  [void][int]::TryParse($rawLine.Trim().Split(':')[0], [ref]$targetPid)
+  if ($targetPid -gt 0) {
+    $procInfo = Get-CimInstance Win32_Process -Filter "ProcessId=$targetPid" -ErrorAction SilentlyContinue
+    if ($procInfo) {
+      $isStudioNode = ($procInfo.Name -like "node*") -and (
+        ($procInfo.CommandLine -like "*packages\server\dist\cli.js*") -or
+        ($procInfo.CommandLine -like "*packages/server/dist/cli.js*")
+      )
+      if ($isStudioNode) {
+        Stop-Process -Id $targetPid -Force
+        Write-Host "Stopped AI Agent Studio (PID $targetPid)." -ForegroundColor Green
+      } else {
+        Write-Warning "PID $targetPid does not belong to AI Agent Studio ($($procInfo.Name)); refusing to kill unrelated process."
+      }
+    } else {
+      Write-Host "Process $targetPid is no longer running." -ForegroundColor Yellow
+    }
   }
 }
 Remove-Item $pidFile -Force -ErrorAction SilentlyContinue

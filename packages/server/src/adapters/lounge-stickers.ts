@@ -162,8 +162,9 @@ export function matchLoungeSticker(
   query: { action: string; target?: string; supervisor?: string; slackingKind?: string },
   configuredDir?: string,
   env: NodeJS.ProcessEnv = process.env,
+  preloadedListing?: { dir: string; exists: boolean; files: LoungeStickerFile[] },
 ): LoungeStickerMatch | null {
-  const listing = listLoungeStickers(configuredDir, env);
+  const listing = preloadedListing ?? listLoungeStickers(configuredDir, env);
   if (!listing.exists || listing.files.length === 0) return null;
 
   const action = String(query.action || '').toLowerCase().trim();

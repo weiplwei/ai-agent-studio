@@ -362,13 +362,20 @@ export function getClubActorPlacement(
   return null;
 }
 
-export function tickClubMatches(state: ClubMatchState, nowMs: number): void {
+export function expireClubBursts(state: ClubMatchState, clockNow: number): void {
   for (const def of CLUB_ROOMS) {
     const rm = state.rooms[def.id];
-    if (rm.burstText && nowMs > rm.burstUntil) {
+    if (rm.burstText && clockNow > rm.burstUntil) {
       rm.burstText = null;
       rm.cheerSide = null;
     }
+  }
+}
+
+export function tickClubMatches(state: ClubMatchState, nowMs: number): void {
+  expireClubBursts(state, nowMs);
+  for (const def of CLUB_ROOMS) {
+    const rm = state.rooms[def.id];
     if (!rm.leftKey && !rm.rightKey) continue;
     if ((def.id === 'b1-pingpong' || def.id === 'b1-esports') && !(rm.leftKey && rm.rightKey)) continue;
     if (nowMs < rm.nextPointAt) continue;
@@ -1039,6 +1046,7 @@ export function computeClubActorMotion(
   actorKey: string,
   nowMs: number,
   reducedMotion: boolean,
+  clockNow = nowMs,
 ): ChibiClubMotion | null {
   for (const def of CLUB_ROOMS) {
     const rm = state.rooms[def.id];
@@ -1047,7 +1055,7 @@ export function computeClubActorMotion(
     const isExtra = rm.extraKeys.includes(actorKey);
     if (!isLeft && !isRight && !isExtra) continue;
 
-    const inBurst = Boolean(rm.burstText && nowMs <= rm.burstUntil);
+    const inBurst = Boolean(rm.burstText && clockNow <= rm.burstUntil);
 
     if (def.id === 'b1-esports') {
       if (isLeft || isRight) {
@@ -1199,6 +1207,7 @@ export function renderClubForegroundEffects(
   nowMs: number,
   reducedMotion: boolean,
   hasCustomBackdrop = false,
+  clockNow = nowMs,
 ): void {
   ctx.save();
 
@@ -1675,7 +1684,7 @@ export function renderClubForegroundEffects(
   // 5. Active Match Celebration Bursts
   for (const r of CLUB_ROOMS) {
     const rm = state.rooms[r.id];
-    if (!rm.burstText || nowMs > rm.burstUntil) continue;
+    if (!rm.burstText || clockNow > rm.burstUntil) continue;
     const cx = r.x + r.w / 2;
     const by = r.y + 62 - (reducedMotion ? 0 : Math.sin(nowMs * 0.012) * 3);
     ctx.font = '800 12px "PingFang SC", "Microsoft YaHei UI", sans-serif';

@@ -44,8 +44,8 @@ export function mapToolToWorkState(toolName?: string | null, argsSummary?: strin
   if (name === 'send_message') return 'submitting';
   if (
     name === 'read_file' ||
-    name === 'read_slices' ||
-    name === 'quick_outline' ||
+    name.includes('read_slices') ||
+    name.includes('quick_outline') ||
     name === 'list_resources' ||
     name === 'read_resource'
   ) {
@@ -60,12 +60,12 @@ export function mapToolToWorkState(toolName?: string | null, argsSummary?: strin
   }
   if (
     name === 'search_web' ||
-    name === 'batch_search' ||
+    name.includes('batch_search') ||
     name === 'webview_browser' ||
     name.includes('search_docs') ||
     name.includes('ctx_search') ||
     name === 'search_marketplace' ||
-    name === 'gemini_get_doc'
+    name.includes('gemini_get_doc')
   ) {
     return 'researching';
   }
@@ -97,22 +97,22 @@ export function inferDepartmentFromContext(opts: {
     if (text.includes('security') || text.includes('review') || text.includes('审查') || text.includes('安全')) {
       return { department: 'security_review', role: 'reviewer' };
     }
-    if (text.includes('qa') || text.includes('test') || text.includes('测试')) {
+    if (/\bqa\b/.test(text) || text.includes('test') || text.includes('测试')) {
       return { department: 'qa', role: 'qa_engineer' };
     }
     if (text.includes('architect') || text.includes('架构')) {
       return { department: 'architecture', role: 'architect' };
     }
-    if (text.includes('design') || text.includes('ui') || text.includes('image') || text.includes('设计')) {
+    if (text.includes('design') || /\bui\b/.test(text) || text.includes('image') || text.includes('设计')) {
       return { department: 'design', role: 'designer' };
     }
-    if (text.includes('doc') || text.includes('writer') || text.includes('文档')) {
-      return { department: 'docs', role: 'writer' };
-    }
-    if (text.includes('devops') || text.includes('ops') || text.includes('deploy') || text.includes('运维')) {
+    if (text.includes('devops') || text.includes('docker') || /\bops\b/.test(text) || text.includes('deploy') || text.includes('运维')) {
       return { department: 'devops', role: 'devops' };
     }
-    if (text.includes('dev') || text.includes('engineer') || text.includes('coder') || text.includes('开发')) {
+    if (/\bdocs?\b/.test(text) || text.includes('documentation') || text.includes('writer') || text.includes('文档')) {
+      return { department: 'docs', role: 'writer' };
+    }
+    if (/\bdev\b/.test(text) || text.includes('engineer') || text.includes('coder') || text.includes('developer') || text.includes('开发')) {
       return { department: 'engineering', role: 'developer' };
     }
     if (text.includes('research') || text.includes('browser') || text.includes('情报') || text.includes('研究')) {

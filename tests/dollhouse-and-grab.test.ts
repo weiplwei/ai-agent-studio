@@ -116,13 +116,17 @@ describe('Night atmosphere lighting, Starlight Dollhouse & grab/drop invariants'
     expect(seen.size).toBe(DOLLHOUSE_LOUNGE_CAP);
   });
 
-  it('bundles valid HD 2496x1664 Dollhouse + B1 Club WebP backdrops and 4 transparent pet WebPs', () => {
+  it('bundles valid HD 2496x1664 Dollhouse + B1 Club + Roof + Dorm WebP backdrops and 8 transparent pet WebPs', () => {
     const bgDir = path.resolve(process.cwd(), 'packages', 'web', 'public', 'studio-bg');
     for (const name of [
       'dollhouse_day',
       'dollhouse_night',
       'dollhouse_club_day',
       'dollhouse_club_night',
+      'dollhouse_roof_day',
+      'dollhouse_roof_night',
+      'dollhouse_dorm_day',
+      'dollhouse_dorm_night',
     ] as const) {
       const file = path.join(bgDir, `${name}.webp`);
       expect(fs.existsSync(file), `${name}.webp missing`).toBe(true);

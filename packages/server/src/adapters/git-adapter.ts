@@ -27,8 +27,30 @@ export async function inspectGitWorkspace(workspacePath: string | null): Promise
     };
   }
 
+  try {
+    if (!fs.statSync(workspacePath).isDirectory()) {
+      return {
+        available: false,
+        reason: '关联的工作区路径不是有效目录',
+        statusLines: [],
+        diffStat: '',
+        diffPreview: '',
+        recentCommits: [],
+      };
+    }
+  } catch {
+    return {
+      available: false,
+      reason: '无法访问关联的工作区目录',
+      statusLines: [],
+      diffStat: '',
+      diffPreview: '',
+      recentCommits: [],
+    };
+  }
+
   const runGit = async (args: string[]): Promise<string> => {
-    const { stdout } = await execFileAsync('git', args, {
+    const { stdout } = await execFileAsync('git', ['-c', 'core.fsmonitor=false', ...args], {
       cwd: workspacePath,
       timeout: 5000,
       maxBuffer: 256 * 1024,
@@ -53,14 +75,18 @@ export async function inspectGitWorkspace(workspacePath: string | null): Promise
     const [branchOut, statusOut, statOut, diffOut, logOut] = await Promise.all([
       runGit(['rev-parse', '--abbrev-ref', 'HEAD']).catch(() => ''),
       runGit(['status', '--short']).catch(() => ''),
-      runGit(['diff', '--stat']).catch(() => ''),
-      runGit(['diff', '--unified=2']).catch(() => ''),
+      runGit(['diff', '--stat', '--no-ext-diff']).catch(() => ''),
+      runGit(['diff', '--no-ext-diff', '--unified=2']).catch((err: NodeJS.ErrnoException) =>
+        err?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+          ? '[Diff 内容超过 256 KB，已截断显示；请在终端执行 git diff 查看完整内容]'
+          : '',
+      ),
       runGit(['log', '-n', '8', '--oneline']).catch(() => ''),
     ]);
 
     return {
       available: true,
-      branch: branchOut.trim() || 'HEAD',
+      branch: redactText(branchOut.trim() || 'HEAD', 120),
       statusLines: statusOut
         .split(/\r?\n/)
         .map((s) => redactText(s, 180))
@@ -76,7 +102,7 @@ export async function inspectGitWorkspace(workspacePath: string | null): Promise
   } catch (err) {
     return {
       available: false,
-      reason: err instanceof Error ? err.message : 'Git 检查不可用',
+      reason: redactText(err instanceof Error ? err.message : 'Git 检查不可用', 240),
       statusLines: [],
       diffStat: '',
       diffPreview: '',

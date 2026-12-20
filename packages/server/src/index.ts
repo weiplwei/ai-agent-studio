@@ -95,25 +95,33 @@ export async function bootStudioServer(
   transcriptAdapter.start();
   const demoAdapter = new DemoAdapter(engine);
 
-  // Periodic stale sweep + optional ConversationService liveness sync
+  // Periodic ConversationService liveness sync (first) + stale sweep (with overlap guard)
+  let syncingLiveness = false;
   const syncTimer = setInterval(async () => {
-    engine.sweepStaleAgents(config.staleActiveWindowMs);
-    if (conversationApi.getStatus().available) {
-      try {
-        const list = await conversationApi.listConversations(25);
-        for (const c of list) {
-          engine.syncAgentLiveness(c.id, {
-            isRunning: c.state?.runState === 'RUN_STATE_RUNNING',
-            title: c.annotations?.title,
-            summary: c.state?.summary,
-            updatedAt: c.state?.updateTime,
-          });
+    if (syncingLiveness) return;
+    syncingLiveness = true;
+    try {
+      if (conversationApi.getStatus().available) {
+        try {
+          const list = await conversationApi.listConversations(25);
+          for (const c of list) {
+            engine.syncAgentLiveness(c.id, {
+              isRunning: c.state?.runState === 'RUN_STATE_RUNNING',
+              title: c.annotations?.title,
+              summary: c.state?.summary,
+              updatedAt: c.state?.updateTime,
+            });
+          }
+        } catch {
+          // Transient LS failure shouldn't crash studio
         }
-      } catch {
-        // Transient LS failure shouldn't crash studio
       }
+      engine.sweepStaleAgents(config.staleActiveWindowMs);
+    } finally {
+      syncingLiveness = false;
     }
   }, 4000);
+  syncTimer.unref?.();
 
   const serverHandle = await startStudioHttpWsServer({
     host: config.host,
@@ -154,6 +162,7 @@ export async function bootStudioServer(
     clearInterval(syncTimer);
     demoAdapter.stop();
     transcriptAdapter.stop();
+    engine.dispose();
     await Promise.all([serverHandle.close(), ...extraHandles.map((h) => h.close())]);
   };
 

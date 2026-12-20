@@ -1,5 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import type { StudioSnapshot } from '@studio/shared';
+import { useEscapeKey } from '../hooks/useEscapeKey.js';
+import { resolveApiBase, sidecarAwareFetch } from '../studio/api-base.js';
+
+const CAPABILITY_LABELS: Record<string, string> = {
+  transcriptWatcher: '本地日志只读监听',
+  hookIngest: 'Hook 事件实时接入',
+  conversationApi: 'ConversationService API',
+  taskDispatch: '直接创建并派发任务',
+  taskCancel: '取消运行中会话',
+  approvalAction: '授权审批操作',
+  gitInspection: 'Git 只读状态检查',
+  mcpApp: 'Antigravity MCP App 插件',
+};
 
 interface GitInspectResponse {
   available: boolean;
@@ -13,6 +26,7 @@ interface GitInspectResponse {
 
 interface ProjectMonitorDrawerProps {
   snapshot: StudioSnapshot;
+  queryApi: <T>(path: string) => Promise<T>;
   onClose: () => void;
   onCreateProject: (payload: { name: string; workspacePath: string; description: string }) => Promise<void>;
   onSwitchProject: (id: string | null) => Promise<void>;
@@ -22,6 +36,7 @@ interface ProjectMonitorDrawerProps {
 
 export const ProjectMonitorDrawer: React.FC<ProjectMonitorDrawerProps> = ({
   snapshot,
+  queryApi,
   onClose,
   onCreateProject,
   onSwitchProject,
@@ -34,21 +49,71 @@ export const ProjectMonitorDrawer: React.FC<ProjectMonitorDrawerProps> = ({
   const [newPath, setNewPath] = useState('');
   const [newDesc, setNewDesc] = useState('');
 
+  useEscapeKey(onClose);
+
   const activeProj = snapshot.projects.find((p) => p.id === snapshot.activeProjectId);
 
   useEffect(() => {
-    if (tab !== 'git' || !snapshot.activeProjectId) return;
-    fetch(`/api/git/${encodeURIComponent(snapshot.activeProjectId)}`)
-      .then((r) => r.json())
-      .then((d: GitInspectResponse) => setGitInfo(d))
-      .catch(() => setGitInfo({ available: false, reason: 'Git 检查请求失败', statusLines: [], diffStat: '', diffPreview: '', recentCommits: [] }));
-  }, [tab, snapshot.activeProjectId]);
+    if (tab !== 'git') return;
+    if (!snapshot.activeProjectId) {
+      setGitInfo({
+        available: false,
+        reason: '请先在顶部下拉框或「多项目管理」选择一个已绑定本地工作区路径的项目',
+        statusLines: [],
+        diffStat: '',
+        diffPreview: '',
+        recentCommits: [],
+      });
+      return;
+    }
+    let cancelled = false;
+    setGitInfo(null);
+    queryApi<GitInspectResponse>(`/api/git/${encodeURIComponent(snapshot.activeProjectId)}`)
+      .then((d) => {
+        if (!cancelled) setGitInfo(d);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setGitInfo({
+            available: false,
+            reason: 'Git 检查请求失败',
+            statusLines: [],
+            diffStat: '',
+            diffPreview: '',
+            recentCommits: [],
+          });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tab, snapshot.activeProjectId, queryApi]);
+
+  const handleExportJson = async () => {
+    try {
+      const resp = await sidecarAwareFetch('/api/export');
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'ai-agent-studio-export.json';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      onToast('已导出脱敏 JSON 档案');
+    } catch {
+      const fallbackUrl = `${resolveApiBase()}/api/export`;
+      window.open(fallbackUrl, '_blank', 'noreferrer');
+    }
+  };
 
   const { metrics } = snapshot;
 
   return (
     <div className="drawer-backdrop" onClick={onClose}>
-      <aside className="drawer-panel" style={{ width: 'min(560px, 96vw)' }} onClick={(e) => e.stopPropagation()} aria-label="项目监控面板">
+      <aside className="drawer-panel" role="dialog" aria-modal="true" style={{ width: 'min(560px, 96vw)' }} onClick={(e) => e.stopPropagation()} aria-label="项目监控面板">
         <div className="panel-header">
           <div>
             <h3 className="panel-title">📊 项目监控与活动档案</h3>
@@ -155,7 +220,7 @@ export const ProjectMonitorDrawer: React.FC<ProjectMonitorDrawerProps> = ({
                     <div key={k} style={{ display: 'flex', gap: 6, alignItems: 'flex-start' }}>
                       <span>{v.available ? '✅' : 'ℹ️'}</span>
                       <div>
-                        <strong>{k}</strong>：{v.reason}
+                        <strong>{CAPABILITY_LABELS[k] ?? k}</strong>：{v.reason}
                       </div>
                     </div>
                   ))}
@@ -246,11 +311,15 @@ export const ProjectMonitorDrawer: React.FC<ProjectMonitorDrawerProps> = ({
                       onToast('请输入项目名称');
                       return;
                     }
-                    await onCreateProject({ name: newName.trim(), workspacePath: newPath.trim(), description: newDesc.trim() });
-                    setNewName('');
-                    setNewPath('');
-                    setNewDesc('');
-                    onToast('已创建并切换到新项目');
+                    try {
+                      await onCreateProject({ name: newName.trim(), workspacePath: newPath.trim(), description: newDesc.trim() });
+                      setNewName('');
+                      setNewPath('');
+                      setNewDesc('');
+                      onToast('已创建并切换到新项目');
+                    } catch (err) {
+                      onToast(err instanceof Error ? err.message : '创建项目失败');
+                    }
                   }}
                 >
                   ➕ 创建项目
@@ -260,9 +329,9 @@ export const ProjectMonitorDrawer: React.FC<ProjectMonitorDrawerProps> = ({
               <div className="cozy-card">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                   <h4 style={{ margin: 0 }}>项目列表</h4>
-                  <a className="cozy-btn" href="/api/export" target="_blank" rel="noreferrer">
+                  <button type="button" className="cozy-btn" onClick={() => void handleExportJson()}>
                     📦 导出脱敏 JSON
-                  </a>
+                  </button>
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   {snapshot.projects.map((p) => (
@@ -280,10 +349,30 @@ export const ProjectMonitorDrawer: React.FC<ProjectMonitorDrawerProps> = ({
                         <div style={{ display: 'flex', gap: 6 }}>
                           {!p.isDemo && (
                             <>
-                              <button type="button" className="cozy-btn" onClick={() => onSwitchProject(p.id)}>
+                              <button
+                                type="button"
+                                className="cozy-btn"
+                                onClick={async () => {
+                                  try {
+                                    await onSwitchProject(p.id);
+                                  } catch (err) {
+                                    onToast(err instanceof Error ? err.message : '切换项目失败');
+                                  }
+                                }}
+                              >
                                 切换
                               </button>
-                              <button type="button" className="cozy-btn" onClick={() => onArchiveProject(p.id, !p.archived)}>
+                              <button
+                                type="button"
+                                className="cozy-btn"
+                                onClick={async () => {
+                                  try {
+                                    await onArchiveProject(p.id, !p.archived);
+                                  } catch (err) {
+                                    onToast(err instanceof Error ? err.message : '更新项目归档状态失败');
+                                  }
+                                }}
+                              >
                                 {p.archived ? '恢复' : '归档'}
                               </button>
                             </>

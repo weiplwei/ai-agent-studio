@@ -83,6 +83,7 @@ export class HostLivenessGuard {
   private initialInstanceId: string | null = null;
   private triggered = false;
   private stopped = false;
+  private probing = false;
 
   private readonly handleStdinEnd = () => {
     this.trigger('stdin_closed');
@@ -106,6 +107,10 @@ export class HostLivenessGuard {
     if (this.stopped || this.triggered) return;
 
     if (this.watchStdin) {
+      if (this.stdinStream.readableEnded || this.stdinStream.destroyed) {
+        this.trigger('stdin_closed');
+        return;
+      }
       this.stdinStream.once('end', this.handleStdinEnd);
       this.stdinStream.once('close', this.handleStdinEnd);
     }
@@ -143,51 +148,55 @@ export class HostLivenessGuard {
   }
 
   async probeOnce(): Promise<void> {
-    if (this.stopped || this.triggered) return;
-
-    if (this.parentPid) {
-      try {
-        process.kill(this.parentPid, 0);
-      } catch (err) {
-        const code = (err as NodeJS.ErrnoException)?.code;
-        if (code === 'ESRCH') {
-          this.trigger('parent_exited');
-          return;
-        }
-      }
-    }
-
-    if (!this.lsTarget) return;
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    if (this.stopped || this.triggered || this.probing) return;
+    this.probing = true;
     try {
-      const resp = await fetch(`http://${this.lsTarget.host}:${this.lsTarget.port}/healthz`, {
-        signal: controller.signal,
-      });
-      if (!resp.ok) {
-        this.recordFailure('ls_unhealthy');
-        return;
-      }
-      const text = await resp.text();
-      try {
-        const parsed = JSON.parse(text) as { instanceId?: unknown };
-        if (typeof parsed.instanceId === 'string' && parsed.instanceId.trim()) {
-          if (this.initialInstanceId === null) {
-            this.initialInstanceId = parsed.instanceId;
-          } else if (this.initialInstanceId !== parsed.instanceId) {
-            this.trigger('ls_restarted');
+      if (this.parentPid) {
+        try {
+          process.kill(this.parentPid, 0);
+        } catch (err) {
+          const code = (err as NodeJS.ErrnoException)?.code;
+          if (code === 'ESRCH') {
+            this.trigger('parent_exited');
             return;
           }
         }
-      } catch {
-        // non-JSON 200 OK is still alive
       }
-      this.failures = 0;
-    } catch {
-      this.recordFailure('ls_unreachable');
+
+      if (!this.lsTarget) return;
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+      try {
+        const resp = await fetch(`http://${this.lsTarget.host}:${this.lsTarget.port}/healthz`, {
+          signal: controller.signal,
+        });
+        if (!resp.ok) {
+          this.recordFailure('ls_unhealthy');
+          return;
+        }
+        const text = await resp.text();
+        try {
+          const parsed = JSON.parse(text) as { instanceId?: unknown };
+          if (typeof parsed.instanceId === 'string' && parsed.instanceId.trim()) {
+            if (this.initialInstanceId === null) {
+              this.initialInstanceId = parsed.instanceId;
+            } else if (this.initialInstanceId !== parsed.instanceId) {
+              this.trigger('ls_restarted');
+              return;
+            }
+          }
+        } catch {
+          // non-JSON 200 OK is still alive
+        }
+        this.failures = 0;
+      } catch {
+        this.recordFailure('ls_unreachable');
+      } finally {
+        clearTimeout(timer);
+      }
     } finally {
-      clearTimeout(timer);
+      this.probing = false;
     }
   }
 

@@ -1,10 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { App } from '@modelcontextprotocol/ext-apps';
 import type { StudioSnapshot } from '@studio/shared';
+import {
+  getBootGlobals,
+  getHostSidecar,
+  resolveApiBase,
+  sidecarAwareFetch,
+} from '../studio/api-base.js';
 import { registerMcpSpriteLoader } from '../studio/crosspet-sprites.js';
 import { registerMcpStickerLoader } from '../studio/lounge-antics.js';
 import { registerMcpPetLoader } from '../studio/pet-sprites.js';
 import { registerMcpBackdropLoader } from '../studio/studio-backdrop.js';
+
+export { resolveApiBase, sidecarAwareFetch };
 
 export interface McpBridgeState {
   isMcpApp: boolean;
@@ -12,56 +20,12 @@ export interface McpBridgeState {
   launchConversation: (prompt: string) => Promise<{ ok: boolean; error?: string }>;
 }
 
-interface StudioBootGlobals {
-  isSidecar?: boolean;
-  port?: number;
-  origin?: string;
-  token?: string;
-}
-
-function getBootGlobals(): StudioBootGlobals {
-  if (typeof window === 'undefined') return {};
-  return ((window as unknown as { __STUDIO_BOOT__?: StudioBootGlobals }).__STUDIO_BOOT__ ?? {});
-}
-
-function getHostSidecar(): { fetch?: (url: string, init?: RequestInit) => Promise<Response> } | null {
-  if (typeof window === 'undefined') return null;
-  return ((window as unknown as { sidecar?: { fetch?: (url: string, init?: RequestInit) => Promise<Response> } }).sidecar ?? null);
-}
-
-export function resolveApiBase(): string {
-  if (typeof window === 'undefined') return '';
-  const proto = window.location.protocol;
-  const host = window.location.hostname;
-  const boot = getBootGlobals();
-  if (boot.isSidecar) {
-    if (proto === 'http:' || proto === 'https:' || proto === 'plugin:') {
-      return '';
-    }
-    return boot.origin || 'http://127.0.0.1:4318';
+class HttpResponseError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
   }
-  if ((proto === 'http:' || proto === 'https:') && (host === '127.0.0.1' || host === 'localhost')) {
-    return '';
-  }
-  return boot.origin || 'http://127.0.0.1:4318';
-}
-
-async function sidecarAwareFetch(path: string, init?: RequestInit): Promise<Response> {
-  const apiBase = resolveApiBase();
-  const url = `${apiBase}${path}`;
-  const bootToken = getBootGlobals().token;
-  const hostSidecar = getHostSidecar();
-
-  const headers = new Headers(init?.headers || {});
-  if (bootToken && !headers.has('X-Sidecar-Token')) {
-    headers.set('X-Sidecar-Token', bootToken);
-  }
-  const mergedInit: RequestInit = { ...init, headers };
-
-  if (apiBase === '' && hostSidecar && typeof hostSidecar.fetch === 'function') {
-    return hostSidecar.fetch(path, mergedInit);
-  }
-  return window.fetch(url, mergedInit);
 }
 
 export function useStudioConnection() {
@@ -79,6 +43,20 @@ export function useStudioConnection() {
   const mcpAppRef = useRef<App | null>(null);
 
   const fetchSnapshot = useCallback(async () => {
+    if (mcpAppRef.current) {
+      try {
+        const res = await mcpAppRef.current.callServerTool({ name: 'studio_get_state', arguments: {} });
+        const sc = res?.structuredContent as { snapshot?: StudioSnapshot } | undefined;
+        if (sc?.snapshot) {
+          setSnapshot(sc.snapshot);
+          setConnected(true);
+          setError(null);
+          return;
+        }
+      } catch {
+        // fall through to HTTP fetch
+      }
+    }
     try {
       const resp = await sidecarAwareFetch('/api/state');
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
@@ -99,8 +77,7 @@ export function useStudioConnection() {
     if (!isIframe || isNativeSidecar) return;
 
     let cancelled = false;
-    const app = new App({ name: 'AI Agent Studio', version: '1.0.0' }, {});
-    mcpAppRef.current = app;
+    const app = new App({ name: 'AI Agent Studio', version: '1.0.6' }, {});
 
     app.ontoolresult = (result) => {
       const sc = result?.structuredContent as { snapshot?: StudioSnapshot } | undefined;
@@ -114,6 +91,7 @@ export function useStudioConnection() {
       .connect()
       .then(() => {
         if (cancelled) return;
+        mcpAppRef.current = app;
         registerMcpSpriteLoader(async (characterId, pose) => {
           const res = await app.callServerTool({
             name: 'studio_get_sprite',
@@ -188,51 +166,58 @@ export function useStudioConnection() {
           .catch(() => {});
       })
       .catch(() => {
-        // Standalone or non-MCP iframe
+        if (!cancelled) {
+          mcpAppRef.current = null;
+        }
       });
 
     return () => {
       cancelled = true;
+      mcpAppRef.current = null;
       registerMcpSpriteLoader(null);
       registerMcpStickerLoader(null);
       registerMcpBackdropLoader(null);
       registerMcpPetLoader(null);
+      try {
+        void (app as unknown as { close?: () => Promise<void> }).close?.();
+      } catch {
+        // ignore close failure
+      }
     };
   }, []);
 
-  // Real-time transport: WebSocket on http/https with automatic SSE + polling fallback (and SSE directly on plugin:// or blob:)
+  // Real-time transport: WebSocket on loopback http/https with mutually exclusive SSE + polling fallback
   useEffect(() => {
     let disposed = false;
     let reconnectTimer: number | undefined;
     let pollTimer: number | undefined;
 
+    const stopPolling = () => {
+      if (pollTimer !== undefined) {
+        window.clearInterval(pollTimer);
+        pollTimer = undefined;
+      }
+    };
+
+    const closeSse = () => {
+      if (esRef.current) {
+        esRef.current.close();
+        esRef.current = null;
+      }
+    };
+
     void fetchSnapshot();
 
     const startPolling = () => {
-      if (pollTimer || disposed) return;
+      if (pollTimer !== undefined || disposed) return;
       pollTimer = window.setInterval(() => {
-        if (mcpAppRef.current) {
-          mcpAppRef.current
-            .callServerTool({ name: 'studio_get_state', arguments: {} })
-            .then((res) => {
-              const sc = res?.structuredContent as { snapshot?: StudioSnapshot } | undefined;
-              if (sc?.snapshot && !disposed) {
-                setSnapshot(sc.snapshot);
-                setConnected(true);
-              }
-            })
-            .catch(() => {
-              void fetchSnapshot();
-            });
-        } else {
-          void fetchSnapshot();
-        }
+        void fetchSnapshot();
       }, 2500);
     };
 
     const connectSse = () => {
-      if (disposed || typeof EventSource === 'undefined') {
-        startPolling();
+      if (disposed || esRef.current || typeof EventSource === 'undefined') {
+        if (!esRef.current) startPolling();
         return;
       }
       try {
@@ -241,6 +226,7 @@ export function useStudioConnection() {
         esRef.current = es;
         es.onopen = () => {
           if (!disposed) {
+            stopPolling();
             setConnected(true);
             setError(null);
           }
@@ -249,6 +235,7 @@ export function useStudioConnection() {
           try {
             const msg = JSON.parse(ev.data) as { type?: string; snapshot?: StudioSnapshot };
             if (msg.type === 'snapshot' && msg.snapshot && !disposed) {
+              stopPolling();
               setSnapshot(msg.snapshot);
               setConnected(true);
               setError(null);
@@ -270,7 +257,10 @@ export function useStudioConnection() {
     const connectWs = () => {
       if (disposed || typeof window === 'undefined') return;
       const proto = window.location.protocol;
-      if (proto !== 'http:' && proto !== 'https:') {
+      const host = window.location.hostname;
+      const isLoopbackHttp =
+        (proto === 'http:' || proto === 'https:') && (host === '127.0.0.1' || host === 'localhost');
+      if (!isLoopbackHttp) {
         // Sidecar plugin:// or SafeContentFrame blob: cannot upgrade to ws://host/ws; use SSE + polling
         connectSse();
         return;
@@ -284,6 +274,8 @@ export function useStudioConnection() {
 
         ws.onopen = () => {
           if (!disposed) {
+            closeSse();
+            stopPolling();
             setConnected(true);
             setError(null);
           }
@@ -301,12 +293,16 @@ export function useStudioConnection() {
         };
 
         ws.onclose = () => {
+          wsRef.current = null;
           if (!disposed) {
             setConnected(false);
-            if (!esRef.current) {
-              connectSse();
+            connectSse();
+            if (reconnectTimer === undefined) {
+              reconnectTimer = window.setTimeout(() => {
+                reconnectTimer = undefined;
+                connectWs();
+              }, 3500);
             }
-            reconnectTimer = window.setTimeout(connectWs, 3500);
           }
         };
 
@@ -322,10 +318,11 @@ export function useStudioConnection() {
 
     return () => {
       disposed = true;
-      if (reconnectTimer) window.clearTimeout(reconnectTimer);
-      if (pollTimer) window.clearInterval(pollTimer);
+      if (reconnectTimer !== undefined) window.clearTimeout(reconnectTimer);
+      stopPolling();
       wsRef.current?.close();
-      esRef.current?.close();
+      wsRef.current = null;
+      closeSse();
     };
   }, [fetchSnapshot]);
 
@@ -335,15 +332,22 @@ export function useStudioConnection() {
         headers: { 'Content-Type': 'application/json' },
         ...init,
       });
-      const data = (await resp.json().catch(() => ({}))) as { error?: string; snapshot?: StudioSnapshot };
+      const data = (await resp.json().catch(() => ({}))) as {
+        error?: string;
+        snapshot?: StudioSnapshot;
+        task?: { id?: string };
+      };
       if (!resp.ok) {
-        throw new Error(data.error || `HTTP ${resp.status}`);
+        throw new HttpResponseError(resp.status, data.error || `HTTP ${resp.status}`);
       }
       if (data.snapshot) {
         setSnapshot(data.snapshot);
       }
       return data;
     } catch (fetchErr) {
+      if (fetchErr instanceof HttpResponseError) {
+        throw fetchErr;
+      }
       if (mcpAppRef.current) {
         let parsedBody: unknown = undefined;
         if (typeof init?.body === 'string' && init.body.trim()) {
@@ -361,12 +365,43 @@ export function useStudioConnection() {
             body: parsedBody as Record<string, unknown> | undefined,
           },
         });
-        const sc = toolRes?.structuredContent as { ok?: boolean; error?: string; snapshot?: StudioSnapshot } | undefined;
+        const sc = toolRes?.structuredContent as {
+          ok?: boolean;
+          error?: string;
+          snapshot?: StudioSnapshot;
+          task?: { id?: string };
+        } | undefined;
         if (sc?.ok) {
           if (sc.snapshot) setSnapshot(sc.snapshot);
           return sc;
         }
         throw new Error(sc?.error || 'MCP 代理修改失败');
+      }
+      throw fetchErr;
+    }
+  }, []);
+
+  const queryApi = useCallback(async <T,>(path: string): Promise<T> => {
+    try {
+      const resp = await sidecarAwareFetch(path);
+      if (!resp.ok) {
+        throw new HttpResponseError(resp.status, `HTTP ${resp.status}`);
+      }
+      return (await resp.json()) as T;
+    } catch (fetchErr) {
+      if (fetchErr instanceof HttpResponseError) {
+        throw fetchErr;
+      }
+      if (mcpAppRef.current) {
+        const toolRes = await mcpAppRef.current.callServerTool({
+          name: 'studio_query',
+          arguments: { path },
+        });
+        const sc = toolRes?.structuredContent as { ok?: boolean; error?: string; data?: T } | undefined;
+        if (sc?.ok && sc.data !== undefined) {
+          return sc.data;
+        }
+        throw new Error(sc?.error || 'MCP 代理查询失败');
       }
       throw fetchErr;
     }
@@ -379,5 +414,6 @@ export function useStudioConnection() {
     mcpState,
     refresh: fetchSnapshot,
     apiCall,
+    queryApi,
   };
 }

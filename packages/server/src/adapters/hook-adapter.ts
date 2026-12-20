@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { StudioEvent } from '@studio/shared';
-import { redactText, sanitizeRecord } from '@studio/shared';
+import { redactText, sanitizeRecord, unwrapArgValue } from '@studio/shared';
 
 export interface AntigravityHookPayload {
   conversationId?: string;
@@ -24,18 +24,26 @@ export interface AntigravityHookPayload {
 }
 
 export function normalizeHookPayload(rawPayload: unknown): StudioEvent | null {
-  if (!rawPayload || typeof rawPayload !== 'object') return null;
+  if (!rawPayload || typeof rawPayload !== 'object' || Array.isArray(rawPayload)) return null;
   const payload = sanitizeRecord(rawPayload as AntigravityHookPayload);
-  const conversationId = payload.conversationId;
+  const conversationId = typeof payload.conversationId === 'string' ? payload.conversationId.trim() : '';
   if (!conversationId) return null;
 
   const now = new Date().toISOString();
-  const hookName = payload.hookEventName ?? '';
-  const workspacePath = payload.workspacePaths?.[0] ?? payload.cwd ?? null;
-  const stepIdx = typeof payload.stepIdx === 'number' ? payload.stepIdx : undefined;
+  const hookName = typeof payload.hookEventName === 'string' ? payload.hookEventName : '';
+  const workspacePaths = Array.isArray(payload.workspacePaths) ? payload.workspacePaths : [];
+  const workspacePath =
+    (typeof workspacePaths[0] === 'string' ? workspacePaths[0] : null) ??
+    (typeof payload.cwd === 'string' ? payload.cwd : null);
+  const stepIdx = typeof payload.stepIdx === 'number' && Number.isFinite(payload.stepIdx) ? payload.stepIdx : undefined;
+  const invNum =
+    typeof payload.invocationNum === 'number' && Number.isFinite(payload.invocationNum)
+      ? payload.invocationNum
+      : undefined;
+  const turnToken = invNum ?? stepIdx ?? now;
   const uniqueHash = crypto
     .createHash('sha1')
-    .update(`${conversationId}:${hookName}:${stepIdx ?? ''}:${payload.toolCall?.id ?? ''}:${payload.invocationNum ?? ''}`)
+    .update(`${conversationId}:${hookName}:${stepIdx ?? ''}:${payload.toolCall?.id ?? ''}:${invNum ?? ''}:${hookName === 'Stop' ? turnToken : ''}`)
     .digest('hex')
     .slice(0, 12);
 
@@ -126,11 +134,12 @@ export function normalizeHookPayload(rawPayload: unknown): StudioEvent | null {
       };
 
     case 'Stop': {
-      const reason = payload.terminationReason ?? 'NO_TOOL_CALL';
+      const reason = typeof payload.terminationReason === 'string' ? payload.terminationReason : 'NO_TOOL_CALL';
+      const stopDedupe = `hk:${conversationId}:Stop:${invNum ?? stepIdx ?? now}`;
       if (reason === 'ERROR' || payload.error) {
         return {
           id: `hk-${uniqueHash}`,
-          dedupeKey: `hk:${conversationId}:Stop:${now}`,
+          dedupeKey: stopDedupe,
           type: 'task.failed',
           timestamp: now,
           source: 'hook',
@@ -144,7 +153,7 @@ export function normalizeHookPayload(rawPayload: unknown): StudioEvent | null {
       if (reason === 'USER_CANCELED') {
         return {
           id: `hk-${uniqueHash}`,
-          dedupeKey: `hk:${conversationId}:Stop:${now}`,
+          dedupeKey: stopDedupe,
           type: 'agent.cancelled',
           timestamp: now,
           source: 'hook',
@@ -156,7 +165,7 @@ export function normalizeHookPayload(rawPayload: unknown): StudioEvent | null {
       }
       return {
         id: `hk-${uniqueHash}`,
-        dedupeKey: `hk:${conversationId}:Stop:${now}`,
+        dedupeKey: stopDedupe,
         type: payload.fullyIdle ? 'task.completed' : 'agent.waiting',
         timestamp: now,
         source: 'hook',
@@ -175,9 +184,9 @@ export function normalizeHookPayload(rawPayload: unknown): StudioEvent | null {
 }
 
 function summarizeHookArgs(args?: Record<string, unknown>): string {
-  if (!args) return '';
-  for (const key of ['CommandLine', 'Path', 'focus', 'query', 'Role', 'Prompt']) {
-    if (typeof args[key] === 'string') return redactText(args[key] as string, 140);
+  if (!args || typeof args !== 'object') return '';
+  for (const key of ['CommandLine', 'Path', 'focus', 'query', 'Role', 'toolSummary', 'Prompt', 'question']) {
+    if (args[key] !== undefined) return redactText(unwrapArgValue(args[key]), 140);
   }
-  return redactText(JSON.stringify(args), 140);
+  return redactText(JSON.stringify(sanitizeRecord(args)), 140);
 }

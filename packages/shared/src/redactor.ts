@@ -1,23 +1,34 @@
-const PRIVATE_REASONING_KEYS = new Set([
+export const PRIVATE_REASONING_KEYS = new Set([
   'thinking',
   'reasoning',
   'reasoning_content',
   'chain_of_thought',
   'thought',
+  'thoughts',
+  'thinking_content',
+  'thoughtsignature',
+  'reasoning_details',
 ]);
+
+export function isPrivateReasoningKey(key: string): boolean {
+  return PRIVATE_REASONING_KEYS.has(key.toLowerCase());
+}
 
 const SENSITIVE_KEY_PATTERN = /(token|secret|password|passwd|api[_-]?key|csrf|authorization|cookie|credential|private[_-]?key)/i;
 
 const SECRET_TEXT_PATTERNS: Array<[RegExp, string]> = [
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, '[REDACTED_PRIVATE_KEY]'],
   [/\bBearer\s+[A-Za-z0-9\-._~+/]+=*/gi, 'Bearer [REDACTED]'],
+  [/\bBasic\s+[A-Za-z0-9+/=]{12,}/gi, 'Basic [REDACTED]'],
   [/\bsk-[A-Za-z0-9\-_]{16,}\b/g, 'sk-[REDACTED]'],
   [/\bAIza[0-9A-Za-z\-_]{20,}\b/g, 'AIza[REDACTED]'],
   [/\bgh[pousr]_[A-Za-z0-9]{20,}\b/g, 'gh_[REDACTED]'],
+  [/\bgithub_pat_[A-Za-z0-9_]{20,}\b/g, 'github_pat_[REDACTED]'],
+  [/\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g, 'xox-[REDACTED]'],
   [/\bAKIA[0-9A-Z]{16}\b/g, 'AKIA[REDACTED]'],
   [/(x-antigravity-csrf-token["']?\s*[:=]\s*["']?)([^\s"',}]+)/gi, '$1[REDACTED]'],
   [/(x-codeium-csrf-token["']?\s*[:=]\s*["']?)([^\s"',}]+)/gi, '$1[REDACTED]'],
-  [/((?:password|passwd|secret|api_key|apikey|access_token|auth_token|token)\s*[:=]\s*["']?)([^\s"',}&]+)/gi, '$1[REDACTED]'],
+  [/((?:password|passwd|secret|api_key|apikey|access_token|auth_token|token)["']?\s*[:=]\s*["']?)([^\s"',}&]+)/gi, '$1[REDACTED]'],
 ];
 
 export function redactText(input: string, maxLength = 800): string {
@@ -36,28 +47,37 @@ export function redactText(input: string, maxLength = 800): string {
  * Strips private model reasoning fields (`thinking`, etc.) and redacts secrets recursively.
  */
 export function sanitizeRecord<T>(value: T, depth = 0): T {
-  if (depth > 8 || value === null || value === undefined) return value;
+  if (value === null || value === undefined) return value;
   if (typeof value === 'string') {
     return redactText(value, 2000) as unknown as T;
+  }
+  if (typeof value !== 'object') {
+    return value;
+  }
+  if (depth > 8) {
+    return '[TRUNCATED]' as unknown as T;
   }
   if (Array.isArray(value)) {
     return value.map((item) => sanitizeRecord(item, depth + 1)) as unknown as T;
   }
-  if (typeof value === 'object') {
-    const result: Record<string, unknown> = {};
-    for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
-      if (PRIVATE_REASONING_KEYS.has(key.toLowerCase())) {
-        continue;
-      }
-      if (SENSITIVE_KEY_PATTERN.test(key) && typeof val === 'string') {
+  const result: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+    if (isPrivateReasoningKey(key)) {
+      continue;
+    }
+    if (SENSITIVE_KEY_PATTERN.test(key)) {
+      if (typeof val === 'string') {
         result[key] = '[REDACTED]';
         continue;
       }
-      result[key] = sanitizeRecord(val, depth + 1);
+      if (Array.isArray(val) && val.every((item) => typeof item === 'string')) {
+        result[key] = val.map(() => '[REDACTED]');
+        continue;
+      }
     }
-    return result as T;
+    result[key] = sanitizeRecord(val, depth + 1);
   }
-  return value;
+  return result as T;
 }
 
 /**

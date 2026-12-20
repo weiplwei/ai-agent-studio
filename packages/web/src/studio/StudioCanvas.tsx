@@ -31,6 +31,8 @@ import {
 import {
   getClubBackdropImage,
   getDollhouseBackdropImage,
+  getDormBackdropImage,
+  getRoofBackdropImage,
   getStudioBackdropImage,
   BACKDROP_BOUNDS,
 } from './studio-backdrop.js';
@@ -45,12 +47,30 @@ import {
   hitTestDollhouseRoom,
   planDollhouseIdleZones,
   renderDollhouseScene,
-  splitIdleMainVsClub,
-  type ClubAttendanceMode,
+  splitIdleAcrossAreas,
+  type AreaGatherMode,
+  type DollhouseArea,
+  type DollhouseFloor,
 } from './dollhouse-scene.js';
+import {
+  DORM_SLOTS,
+  ROOF_SLOTS,
+  assignExtraFloorSlots,
+  computeExtraFloorMotion,
+  hitTestDormReturnPortal,
+  hitTestDormSouvenirPortal,
+  hitTestDormWardrobePortal,
+  hitTestExtraFloorSlot,
+  hitTestRoofReturnPortal,
+  renderDormScene,
+  renderRoofScene,
+  type ExtraFloorSlot,
+} from './extra-floors.js';
+import type { SouvenirId } from './souvenirs.js';
 import {
   computeClubActorMotion,
   createClubState,
+  expireClubBursts,
   getClubActorPlacement,
   getClubRoomById,
   hitTestClubReturnPortal,
@@ -136,8 +156,10 @@ interface ActorRuntime {
   dhLoungeSlot: number;
   dhNextWanderAt: number;
   manualHoldUntil: number;
-  dhFloorLock: 'main' | 'club' | null;
+  dhFloorLock: DollhouseArea | null;
+  dhLastArea: DollhouseArea | null;
   duelBadge: string | null;
+  extraSlot: ExtraFloorSlot | null;
 }
 
 export interface IdleActorSelection {
@@ -161,12 +183,21 @@ export interface AnticTriggerEvent {
   message: string;
 }
 
-export type ClubCommandKind = 'rematch' | 'cheer' | 'call_all' | 'send_home' | 'auto_flow';
+export type ClubCommandKind =
+  | 'rematch'
+  | 'cheer'
+  | 'call_all'
+  | 'call_roof'
+  | 'call_dorm'
+  | 'call_main'
+  | 'send_home'
+  | 'auto_flow'
+  | 'send_actor_main';
 
 export interface CameraCommand {
   seq: number;
   kind: 'reset' | 'zoom_in' | 'zoom_out' | 'floor';
-  floor?: -1 | 0 | 1 | 2 | 3;
+  floor?: DollhouseFloor;
 }
 
 interface StudioCanvasProps {
@@ -175,15 +206,19 @@ interface StudioCanvasProps {
   onSelect: (sel: SelectedEntity | null) => void;
   resetCameraSeq: number;
   cameraCommand?: CameraCommand | null;
-  activeFloor?: -1 | 0 | 1 | 2 | 3;
-  onRequestFloor?: (floor: -1 | 0 | 1 | 2 | 3) => void;
+  activeFloor?: DollhouseFloor;
+  onRequestFloor?: (floor: DollhouseFloor) => void;
   onZoomChange?: (zoomPct: number) => void;
   anticCommand?: { seq: number; kind: LoungeActionKind; targetKey?: string } | null;
   clubCommand?: { seq: number; kind: ClubCommandKind; targetKey?: string } | null;
   onIdleSelect?: (info: IdleActorSelection | null) => void;
   onAnticTriggered?: (event: AnticTriggerEvent) => void;
   onClubEvent?: (message: string) => void;
-  onClubAttendanceChange?: (mode: ClubAttendanceMode) => void;
+  onClubAttendanceChange?: (mode: AreaGatherMode) => void;
+  onAreaCountsChange?: (counts: Record<DollhouseArea, number>) => void;
+  onGrabbingChange?: (info: { actorKey: string; actorName: string; hoverDropFloor: string | null } | null) => void;
+  onOpenModalRequest?: (modal: 'customize' | 'souvenirs') => void;
+  onEarnSouvenir?: (id: SouvenirId) => void;
 }
 
 const DEPT_TO_CROSSPET: Record<DepartmentId, CrossPetCharacterId> = {
@@ -228,6 +263,7 @@ function appearanceForOverflowAgent(department: DepartmentId, displayName: strin
 
 const BLOCKED_SET = buildBlockedSet();
 const GLASS_SEGMENTS = expandGlassPartitions();
+const LOUNGE_SEATS = SEAT_ANCHORS.filter((s) => s.roomId === 'lounge');
 
 function hashStringToMs(input: string): number {
   let hash = 2166136261;
@@ -306,26 +342,37 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
   onAnticTriggered,
   onClubEvent,
   onClubAttendanceChange,
+  onAreaCountsChange,
+  onGrabbingChange,
+  onOpenModalRequest,
+  onEarnSouvenir,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const snapshotRef = useRef(snapshot);
   const selectedRef = useRef(selected);
-  const activeFloorRef = useRef<-1 | 0 | 1 | 2 | 3>(activeFloor);
+  const activeFloorRef = useRef<DollhouseFloor>(activeFloor);
   const onRequestFloorRef = useRef(onRequestFloor);
   const onIdleSelectRef = useRef(onIdleSelect);
   const onAnticTriggeredRef = useRef(onAnticTriggered);
   const onClubEventRef = useRef(onClubEvent);
   const onClubAttendanceChangeRef = useRef(onClubAttendanceChange);
+  const onAreaCountsChangeRef = useRef(onAreaCountsChange);
+  const onGrabbingChangeRef = useRef(onGrabbingChange);
+  const onOpenModalRequestRef = useRef(onOpenModalRequest);
+  const onEarnSouvenirRef = useRef(onEarnSouvenir);
   const onZoomChangeRef = useRef(onZoomChange);
   const actorsRef = useRef<Map<string, ActorRuntime>>(new Map());
   const clubStateRef = useRef(createClubState());
-  const clubAttendanceModeRef = useRef<ClubAttendanceMode>('auto');
+  const gatherModeRef = useRef<AreaGatherMode>('auto');
+  const lastAreaCountsSigRef = useRef('');
   const manualClubOverridesRef = useRef<Map<string, ClubRoomId>>(new Map());
+  const manualRoofSlotsRef = useRef<Map<string, number>>(new Map());
+  const manualDormSlotsRef = useRef<Map<string, number>>(new Map());
   const clubShuffleOffsetRef = useRef(0);
   const visibleFloorKeysRef = useRef<Set<string> | null>(null);
   const petInteractRef = useRef<Map<PetId, { pettedUntil: number; bubble: string }>>(new Map());
   const latestPetsRef = useRef<PetRenderInstance[]>([]);
-  const portalHoverRef = useRef<'to_club' | 'to_main' | null>(null);
+  const portalHoverRef = useRef<'to_club' | 'to_main' | 'dorm_wardrobe' | 'dorm_souvenir' | null>(null);
   const hoveredKeyRef = useRef<string | null>(null);
   const cameraRef = useRef({ x: -120, y: -330, zoom: 0.78 });
   const prevSceneModeRef = useRef<SceneMode>(snapshot.settings.sceneMode ?? 'isometric');
@@ -364,6 +411,8 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     shakeEnergy: number;
     dizzy: boolean;
     hoverRoomId: string | null;
+    hoverExtraSlotIdx: number | null;
+    hoverDropFloor: string | null;
     hoverTile: { tx: number; ty: number } | null;
   }>({
     active: false,
@@ -381,6 +430,8 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     shakeEnergy: 0,
     dizzy: false,
     hoverRoomId: null,
+    hoverExtraSlotIdx: null,
+    hoverDropFloor: null,
     hoverTile: null,
   });
   const confettiRef = useRef<ConfettiPiece[]>([]);
@@ -395,6 +446,10 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
   onAnticTriggeredRef.current = onAnticTriggered;
   onClubEventRef.current = onClubEvent;
   onClubAttendanceChangeRef.current = onClubAttendanceChange;
+  onAreaCountsChangeRef.current = onAreaCountsChange;
+  onGrabbingChangeRef.current = onGrabbingChange;
+  onOpenModalRequestRef.current = onOpenModalRequest;
+  onEarnSouvenirRef.current = onEarnSouvenir;
   onZoomChangeRef.current = onZoomChange;
 
   const reportZoom = (z: number) => {
@@ -553,7 +608,9 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           dhNextWanderAt: Date.now() + 4500 + idx * 950,
           manualHoldUntil: 0,
           dhFloorLock: null,
+          dhLastArea: null,
           duelBadge: null,
+          extraSlot: null,
         });
       } else {
         const mustRepathRoom =
@@ -574,6 +631,17 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           existing.dhRoomId = null;
           existing.dhFloorLock = null;
           manualClubOverridesRef.current.delete(key);
+          manualRoofSlotsRef.current.delete(key);
+          manualDormSlotsRef.current.delete(key);
+          if (grabRef.current.active && grabRef.current.actorKey === key) {
+            grabRef.current.active = false;
+            grabRef.current.isDragging = false;
+            grabRef.current.pointerId = null;
+            grabRef.current.actorKey = null;
+            grabRef.current.hoverDropFloor = null;
+            grabRef.current.hoverExtraSlotIdx = null;
+            onGrabbingChangeRef.current?.(null);
+          }
         }
 
         if (mustRepathRoom) {
@@ -639,7 +707,9 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           dhNextWanderAt: Date.now() + 999999,
           manualHoldUntil: 0,
           dhFloorLock: null,
+          dhLastArea: null,
           duelBadge: null,
+          extraSlot: null,
         });
       } else {
         const deptChanged = existing.department !== ag.department;
@@ -668,6 +738,18 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     for (const k of map.keys()) {
       if (!nextKeys.has(k)) {
         clearAnticOnLiveBind(map, k);
+        manualClubOverridesRef.current.delete(k);
+        manualRoofSlotsRef.current.delete(k);
+        manualDormSlotsRef.current.delete(k);
+        if (grabRef.current.active && grabRef.current.actorKey === k) {
+          grabRef.current.active = false;
+          grabRef.current.isDragging = false;
+          grabRef.current.pointerId = null;
+          grabRef.current.actorKey = null;
+          grabRef.current.hoverDropFloor = null;
+          grabRef.current.hoverExtraSlotIdx = null;
+          onGrabbingChangeRef.current?.(null);
+        }
         map.delete(k);
       }
     }
@@ -680,11 +762,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     const now = Date.now();
     const idleActors = Array.from(actors.values()).filter((a) => a.wantLounge && a.rosterId);
     if (idleActors.length === 0) {
-      onAnticTriggeredRef.current?.({
-        kind: anticCommand.kind,
-        actorName: '工作室',
-        message: '当前全员都在专注执行真实任务，休息区暂无摸鱼员工~',
-      });
+      onClubEventRef.current?.('当前全员都在专注执行真实任务，休息区暂无摸鱼员工~');
       return;
     }
 
@@ -856,78 +934,68 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     const nameByKey = new Map<string, string>();
     for (const p of participants) nameByKey.set(p.key, p.name);
 
-    if (clubCommand.kind === 'call_all') {
-      clubAttendanceModeRef.current = 'all';
-      onClubAttendanceChangeRef.current?.('all');
+    const applyGather = (mode: AreaGatherMode, message: string, playTone: 'success' | 'grab') => {
+      gatherModeRef.current = mode;
+      onClubAttendanceChangeRef.current?.(mode);
+      if (mode !== 'club') manualClubOverridesRef.current.clear();
+      if (mode !== 'roof') manualRoofSlotsRef.current.clear();
+      if (mode !== 'dorm') manualDormSlotsRef.current.clear();
       for (const a of actors.values()) {
-        if (a.dhFloorLock === 'main') {
-          a.dhFloorLock = null;
-          a.manualHoldUntil = 0;
-        }
+        a.dhFloorLock = null;
+        a.manualHoldUntil = 0;
       }
-      const splitAll = splitIdleMainVsClub(
-        Array.from(actors.values()).map((a) => ({
-          key: a.key,
-          department: a.department,
-          isLive: !a.wantLounge,
-          manualFloor: now < a.manualHoldUntil ? a.dhFloorLock : null,
-        })),
-        Math.floor(now / 40000) + clubShuffleOffsetRef.current,
-        'all',
-      );
-      const clubParticipants = participants.filter((p) => splitAll.clubKeys.has(p.key));
       clubStateRef.current.lastParticipantSig = '';
-      syncClubParticipants(clubStateRef.current, clubParticipants, manualClubOverridesRef.current, now);
-      studioAudio.playTone('success');
-      const liveBusyCount = Array.from(actors.values()).filter((a) => !a.wantLounge).length;
+      studioAudio.playTone(playTone);
+      onClubEventRef.current?.(message);
+    };
+
+    const idleCount = Array.from(actors.values()).filter((a) => a.wantLounge).length;
+    const liveBusyCount = Array.from(actors.values()).filter((a) => !a.wantLounge).length;
+
+    if (clubCommand.kind === 'send_actor_main' && clubCommand.targetKey) {
+      const target = actors.get(clubCommand.targetKey);
+      if (target && target.wantLounge) {
+        manualClubOverridesRef.current.delete(target.key);
+        manualRoofSlotsRef.current.delete(target.key);
+        manualDormSlotsRef.current.delete(target.key);
+        clubStateRef.current.lastParticipantSig = '';
+        target.dhFloorLock = 'main';
+        target.dhLastArea = null;
+        target.manualHoldUntil = now + 300_000;
+        studioAudio.playTone('drop');
+        onClubEventRef.current?.(`🏛️ 已将 ${target.name} 送回主楼待命～`);
+      }
+    } else if (clubCommand.kind === 'call_all') {
       const msg =
-        clubParticipants.length === 0
+        idleCount === 0
           ? '⚡ 全员都在真实工作中，暂无空闲员工可去 B1 团建！'
           : liveBusyCount > 0
-            ? `🎉 已呼叫 ${clubParticipants.length} 位空闲员工齐聚 B1 团建！（楼上 ${liveBusyCount} 人继续工作中）`
-            : `🎉 全员 ${clubParticipants.length} 位空闲员工已集结 B1 潮玩会所！`;
-      onClubEventRef.current?.(msg);
+            ? `🎉 已呼叫 ${idleCount} 位空闲员工齐聚 B1 团建！（主楼 ${liveBusyCount} 人继续工作中）`
+            : `🎉 全员 ${idleCount} 位空闲员工已集结 B1 潮玩会所！`;
+      applyGather('club', msg, 'success');
+    } else if (clubCommand.kind === 'call_roof') {
+      if (idleCount > 0) onEarnSouvenirRef.current?.('party');
+      const msg =
+        idleCount === 0
+          ? '⚡ 全员都在真实工作中，暂无空闲员工可上天台！'
+          : `☀️ 屋顶派对开场！${idleCount} 位空闲员工已集合星愿天台花园～`;
+      applyGather('roof', msg, 'success');
+    } else if (clubCommand.kind === 'call_dorm') {
+      if (idleCount > 0) onEarnSouvenirRef.current?.('nap');
+      const msg =
+        idleCount === 0
+          ? '⚡ 全员都在真实工作中，暂无空闲员工可去午休！'
+          : `💤 集体午休开始！${idleCount} 位空闲员工已进入 B2 星梦宿舍～`;
+      applyGather('dorm', msg, 'success');
+    } else if (clubCommand.kind === 'call_main') {
+      applyGather('main', '🏛️ 已点名全员空闲员工回主楼各工位待命～', 'grab');
     } else if (clubCommand.kind === 'send_home') {
-      clubAttendanceModeRef.current = 'empty';
-      onClubAttendanceChangeRef.current?.('empty');
-      manualClubOverridesRef.current.clear();
-      for (const a of actors.values()) {
-        if (a.dhFloorLock === 'club') {
-          a.dhFloorLock = null;
-          a.manualHoldUntil = 0;
-        }
-      }
-      clubStateRef.current.lastParticipantSig = '';
-      syncClubParticipants(clubStateRef.current, [], manualClubOverridesRef.current, now);
-      studioAudio.playTone('grab');
-      onClubEventRef.current?.('🏛️ 已通知全员回主楼待命，B1 会所暂时清空～');
+      applyGather('empty_club', '🧹 B1 潮玩会所已清空，大家回主楼/天台/宿舍自由休息啦～', 'grab');
     } else if (clubCommand.kind === 'auto_flow') {
-      clubAttendanceModeRef.current = 'auto';
-      onClubAttendanceChangeRef.current?.('auto');
-      for (const a of actors.values()) {
-        if (a.dhFloorLock === 'club' || a.dhFloorLock === 'main') {
-          a.dhFloorLock = null;
-          a.manualHoldUntil = 0;
-        }
-      }
-      const splitAuto = splitIdleMainVsClub(
-        Array.from(actors.values()).map((a) => ({
-          key: a.key,
-          department: a.department,
-          isLive: !a.wantLounge,
-          manualFloor: null,
-        })),
-        Math.floor(now / 40000) + clubShuffleOffsetRef.current,
-        'auto',
-      );
-      const clubParticipants = participants.filter((p) => splitAuto.clubKeys.has(p.key));
-      clubStateRef.current.lastParticipantSig = '';
-      syncClubParticipants(clubStateRef.current, clubParticipants, manualClubOverridesRef.current, now);
-      studioAudio.playTone('grab');
-      onClubEventRef.current?.('🔄 已恢复自然轮换：空闲员工会自由进出主楼与 B1！');
+      applyGather('auto', '🔄 已恢复自由活动：空闲员工会在主楼、天台、B1、B2 之间自然轮换！', 'grab');
     } else if (clubCommand.kind === 'rematch') {
-      if (clubAttendanceModeRef.current === 'empty') {
-        clubAttendanceModeRef.current = 'auto';
+      if (gatherModeRef.current === 'empty_club') {
+        gatherModeRef.current = 'auto';
         onClubAttendanceChangeRef.current?.('auto');
       }
       clubShuffleOffsetRef.current += 1;
@@ -937,7 +1005,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           a.manualHoldUntil = 0;
         }
       }
-      const splitAfter = splitIdleMainVsClub(
+      const splitAfter = splitIdleAcrossAreas(
         Array.from(actors.values()).map((a) => ({
           key: a.key,
           department: a.department,
@@ -945,7 +1013,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           manualFloor: now < a.manualHoldUntil ? a.dhFloorLock : null,
         })),
         Math.floor(now / 40000) + clubShuffleOffsetRef.current,
-        clubAttendanceModeRef.current,
+        gatherModeRef.current,
       );
       const clubParticipants = participants.filter((p) => splitAfter.clubKeys.has(p.key));
       const res = triggerClubRematch(
@@ -957,7 +1025,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
       studioAudio.playTone('grab');
       onClubEventRef.current?.(res.message);
     } else if (clubCommand.kind === 'cheer') {
-      const splitCurr = splitIdleMainVsClub(
+      const splitCurr = splitIdleAcrossAreas(
         Array.from(actors.values()).map((a) => ({
           key: a.key,
           department: a.department,
@@ -965,11 +1033,12 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           manualFloor: now < a.manualHoldUntil ? a.dhFloorLock : null,
         })),
         Math.floor(now / 40000) + clubShuffleOffsetRef.current,
-        clubAttendanceModeRef.current,
+        gatherModeRef.current,
       );
       const clubParticipants = participants.filter((p) => splitCurr.clubKeys.has(p.key));
       syncClubParticipants(clubStateRef.current, clubParticipants, manualClubOverridesRef.current, now);
       const res = triggerClubCheer(clubStateRef.current, clubCommand.targetKey, nameByKey, now);
+      if (res.winnerKey) onEarnSouvenirRef.current?.('cheer');
       studioAudio.playTone(res.winnerKey ? 'success' : 'grab');
       onClubEventRef.current?.(res.message);
     }
@@ -1015,9 +1084,13 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     ro?.observe(canvas);
 
     const tick = (nowMs: number) => {
+      if (document.hidden) {
+        rafId = 0;
+        return;
+      }
       rafId = requestAnimationFrame(tick);
       const snap = snapshotRef.current;
-      const targetFps = document.hidden ? 5 : snap.settings.lowPerformanceMode ? 24 : 60;
+      const targetFps = snap.settings.lowPerformanceMode ? 24 : 60;
       const minInterval = 1000 / targetFps;
       if (nowMs - lastDraw < minInterval) return;
       const dt = Math.min(0.08, (nowMs - lastDraw) / 1000 || 0.016);
@@ -1025,22 +1098,28 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
 
       const viewW = canvas.clientWidth;
       const viewH = canvas.clientHeight;
+      if (viewW < 2 || viewH < 2) return;
       const atmo = getAtmosphereOverlay(snap.settings.dayNightMode);
 
       const sceneMode: SceneMode = snap.settings.sceneMode ?? 'isometric';
       const isDollhouse = sceneMode === 'dollhouse';
       const isClubFloor = isDollhouse && activeFloorRef.current === -1;
+      const isRoofFloor = isDollhouse && activeFloorRef.current === 4;
+      const isDormFloor = isDollhouse && activeFloorRef.current === -2;
+      const isExtraFloor = isClubFloor || isRoofFloor || isDormFloor;
       const timePhase = resolveTimePhase(snap.settings.dayNightMode);
-      const dollhouseBackdrop = isDollhouse && !isClubFloor ? getDollhouseBackdropImage(atmo.isNight) : null;
+      const dollhouseBackdrop = isDollhouse && !isExtraFloor ? getDollhouseBackdropImage(atmo.isNight) : null;
       const clubBackdrop = isClubFloor ? getClubBackdropImage(atmo.isNight) : null;
+      const roofBackdrop = isRoofFloor ? getRoofBackdropImage(atmo.isNight) : null;
+      const dormBackdrop = isDormFloor ? getDormBackdropImage(atmo.isNight) : null;
 
       // Sky gradient + twinkling starry night sky
       const grad = ctx.createLinearGradient(0, 0, 0, viewH);
-      if (isClubFloor) {
-        if (clubBackdrop) {
+      if (isClubFloor || isDormFloor) {
+        if ((isClubFloor && clubBackdrop) || (isDormFloor && dormBackdrop)) {
           if (atmo.isNight) {
-            grad.addColorStop(0, '#2D2B38');
-            grad.addColorStop(1, '#443846');
+            grad.addColorStop(0, '#25243A');
+            grad.addColorStop(1, '#3D354A');
           } else {
             grad.addColorStop(0, '#5B493B');
             grad.addColorStop(1, '#65544C');
@@ -1051,6 +1130,16 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         } else {
           grad.addColorStop(0, '#F5E4CF');
           grad.addColorStop(1, '#E8CBB8');
+        }
+      } else if (isRoofFloor && roofBackdrop) {
+        if (atmo.isNight) {
+          grad.addColorStop(0, '#181C44');
+          grad.addColorStop(0.6, '#3D3F73');
+          grad.addColorStop(1, '#6C69A2');
+        } else {
+          grad.addColorStop(0, '#96CDEE');
+          grad.addColorStop(0.58, '#DCE6EE');
+          grad.addColorStop(1, '#F2E0E8');
         }
       } else if (isDollhouse && dollhouseBackdrop) {
         if (atmo.isNight) {
@@ -1081,7 +1170,6 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
 
       // Update local actor movement, autonomous slacking & timed antic expiry (100% local, zero tokens)
       const clockNow = Date.now();
-      const loungeSeats = SEAT_ANCHORS.filter((s) => s.roomId === 'lounge');
       let activeSlackerCount = 0;
       let activeLiveCount = 0;
       for (const a of actorsRef.current.values()) {
@@ -1090,7 +1178,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           activeSlackerCount += 1;
         }
       }
-      const slackingCap = isClubFloor ? 0 : isDollhouse && activeLiveCount > 0 ? 1 : isDollhouse ? 2 : 3;
+      const slackingCap = isExtraFloor ? 0 : isDollhouse && activeLiveCount > 0 ? 1 : isDollhouse ? 2 : 3;
 
       for (const actor of actorsRef.current.values()) {
         if (!actor.wantLounge && actor.antic.phase !== 'none') {
@@ -1159,7 +1247,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           clockNow > actor.nextWanderAt
         ) {
           actor.nextWanderAt = clockNow + 6500 + Math.random() * 6500;
-          const freeCandidates = loungeSeats.filter((seat) => {
+          const freeCandidates = LOUNGE_SEATS.filter((seat) => {
             for (const other of actorsRef.current.values()) {
               if (other.key === actor.key) continue;
               const dist =
@@ -1222,12 +1310,12 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         actor.screenY = scr.y;
       }
 
-      // Compute strict Zero-Cloning Main Building vs B1 Club split & smooth positioning
+      // Compute strict Zero-Cloning 4-area split (Main / Roof / B1 Club / B2 Dorm)
       const allActors = Array.from(actorsRef.current.values());
       const floorRotation =
         (snap.settings.reducedMotion ? 0 : Math.floor(clockNow / 40000)) + clubShuffleOffsetRef.current;
       const floorSplit = isDollhouse
-        ? splitIdleMainVsClub(
+        ? splitIdleAcrossAreas(
             allActors.map((a) => ({
               key: a.key,
               department: a.department,
@@ -1235,13 +1323,29 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
               manualFloor: clockNow < a.manualHoldUntil ? a.dhFloorLock : null,
             })),
             floorRotation,
-            clubAttendanceModeRef.current,
+            gatherModeRef.current,
           )
         : null;
+      if (floorSplit) {
+        const sig = `${floorSplit.mainKeys.size},${floorSplit.roofKeys.size},${floorSplit.clubKeys.size},${floorSplit.dormKeys.size}`;
+        if (sig !== lastAreaCountsSigRef.current) {
+          lastAreaCountsSigRef.current = sig;
+          onAreaCountsChangeRef.current?.({
+            main: floorSplit.mainKeys.size,
+            roof: floorSplit.roofKeys.size,
+            club: floorSplit.clubKeys.size,
+            dorm: floorSplit.dormKeys.size,
+          });
+        }
+      }
       visibleFloorKeysRef.current = floorSplit
         ? isClubFloor
           ? floorSplit.clubKeys
-          : floorSplit.mainKeys
+          : isRoofFloor
+            ? floorSplit.roofKeys
+            : isDormFloor
+              ? floorSplit.dormKeys
+              : floorSplit.mainKeys
         : null;
 
       if (isClubFloor && floorSplit) {
@@ -1255,9 +1359,12 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         syncClubParticipants(clubStateRef.current, clubInputs, manualClubOverridesRef.current, clockNow);
         if (!snap.settings.reducedMotion) {
           tickClubMatches(clubStateRef.current, clockNow);
+        } else {
+          expireClubBursts(clubStateRef.current, clockNow);
         }
         for (const actor of allActors) {
           const isBeingGrabbed = gState.active && gState.isDragging && gState.actorKey === actor.key;
+          actor.extraSlot = null;
           if (!floorSplit.clubKeys.has(actor.key) || !actor.wantLounge) {
             actor.duelBadge = null;
             continue;
@@ -1267,10 +1374,11 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           actor.duelBadge = place.duelBadge;
           actor.dhTargetX = place.x;
           actor.dhTargetY = place.y;
-          if (!actor.dhInitialized) {
+          if (!actor.dhInitialized || actor.dhLastArea !== 'club') {
             actor.dhX = place.x;
             actor.dhY = place.y;
             actor.dhInitialized = true;
+            actor.dhLastArea = 'club';
             actor.facingLeft = place.facingLeft;
           } else if (!isBeingGrabbed) {
             const dx = place.x - actor.dhX;
@@ -1284,6 +1392,48 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
               actor.dhX = place.x;
               actor.dhY = place.y;
               actor.facingLeft = place.facingLeft;
+            }
+          }
+        }
+      } else if ((isRoofFloor || isDormFloor) && floorSplit) {
+        const keySet = isRoofFloor ? floorSplit.roofKeys : floorSplit.dormKeys;
+        const slots = isRoofFloor ? ROOF_SLOTS : DORM_SLOTS;
+        const manualMap = isRoofFloor ? manualRoofSlotsRef.current : manualDormSlotsRef.current;
+        const currArea: DollhouseArea = isRoofFloor ? 'roof' : 'dorm';
+        const orderedKeys = Array.from(keySet).sort();
+        const slotMap = assignExtraFloorSlots(orderedKeys, slots, manualMap);
+        for (const actor of allActors) {
+          const isBeingGrabbed = gState.active && gState.isDragging && gState.actorKey === actor.key;
+          if (!keySet.has(actor.key) || !actor.wantLounge) {
+            actor.extraSlot = null;
+            actor.duelBadge = null;
+            continue;
+          }
+          const idx = slotMap.get(actor.key);
+          if (idx === undefined) continue;
+          const slot = slots[idx];
+          actor.extraSlot = slot;
+          actor.duelBadge = slot.badge;
+          actor.dhTargetX = slot.x;
+          actor.dhTargetY = slot.y;
+          if (!actor.dhInitialized || actor.dhLastArea !== currArea) {
+            actor.dhX = slot.x;
+            actor.dhY = slot.y;
+            actor.dhInitialized = true;
+            actor.dhLastArea = currArea;
+            actor.facingLeft = slot.facingLeft;
+          } else if (!isBeingGrabbed) {
+            const dx = slot.x - actor.dhX;
+            const dy = slot.y - actor.dhY;
+            if (Math.hypot(dx, dy) > 1.2) {
+              const lerp = snap.settings.reducedMotion ? 1 : Math.min(1, dt * 7);
+              actor.facingLeft = dx < 0;
+              actor.dhX += dx * lerp;
+              actor.dhY += dy * lerp;
+            } else {
+              actor.dhX = slot.x;
+              actor.dhY = slot.y;
+              actor.facingLeft = slot.facingLeft;
             }
           }
         }
@@ -1304,6 +1454,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         const dhRoomBuckets = new Map<string, ActorRuntime[]>();
         for (const actor of mainActors) {
           actor.duelBadge = null;
+          actor.extraSlot = null;
           let roomId = zonePlan.get(actor.key) ?? 'dh-lounge';
           if (actor.wantLounge && actor.antic.phase === 'supervising' && actor.antic.partnerKey) {
             roomId = zonePlan.get(actor.antic.partnerKey) ?? roomId;
@@ -1332,10 +1483,11 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
             }
             actor.dhTargetX = targetX;
             actor.dhTargetY = targetY;
-            if (!actor.dhInitialized) {
+            if (!actor.dhInitialized || actor.dhLastArea !== 'main') {
               actor.dhX = targetX;
               actor.dhY = targetY;
               actor.dhInitialized = true;
+              actor.dhLastArea = 'main';
             } else if (!isBeingGrabbed) {
               const dx = targetX - actor.dhX;
               const dy = targetY - actor.dhY;
@@ -1391,6 +1543,64 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
             ctx.setLineDash([8, 5]);
             ctx.beginPath();
             ctx.roundRect(dropClub.x + 4, dropClub.y + 4, dropClub.w - 8, dropClub.h - 8, 12);
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+      } else if (isRoofFloor) {
+        renderRoofScene(
+          ctx,
+          atmo.isNight,
+          nowMs,
+          snap.settings.reducedMotion,
+          roofBackdrop,
+          activeLiveCount,
+          portalHoverRef.current === 'to_main',
+        );
+        if (gState.active && gState.isDragging && gState.hoverExtraSlotIdx !== null) {
+          const hs = ROOF_SLOTS[gState.hoverExtraSlotIdx];
+          if (hs) {
+            ctx.save();
+            ctx.strokeStyle = '#E07A5F';
+            ctx.fillStyle = 'rgba(255, 240, 224, 0.35)';
+            ctx.lineWidth = 3;
+            ctx.setLineDash([6, 4]);
+            ctx.beginPath();
+            ctx.ellipse(hs.x, hs.y, 34, 16, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+      } else if (isDormFloor) {
+        const dHover =
+          portalHoverRef.current === 'to_main'
+            ? 'return'
+            : portalHoverRef.current === 'dorm_wardrobe'
+              ? 'wardrobe'
+              : portalHoverRef.current === 'dorm_souvenir'
+                ? 'souvenir'
+                : null;
+        renderDormScene(
+          ctx,
+          atmo.isNight,
+          nowMs,
+          snap.settings.reducedMotion,
+          dormBackdrop,
+          activeLiveCount,
+          dHover,
+        );
+        if (gState.active && gState.isDragging && gState.hoverExtraSlotIdx !== null) {
+          const hs = DORM_SLOTS[gState.hoverExtraSlotIdx];
+          if (hs) {
+            ctx.save();
+            ctx.strokeStyle = '#E07A5F';
+            ctx.fillStyle = 'rgba(255, 240, 224, 0.35)';
+            ctx.lineWidth = 3;
+            ctx.setLineDash([6, 4]);
+            ctx.beginPath();
+            ctx.ellipse(hs.x, hs.y, hs.isSleeping ? 46 : 34, hs.isSleeping ? 24 : 16, 0, 0, Math.PI * 2);
+            ctx.fill();
             ctx.stroke();
             ctx.restore();
           }
@@ -1506,7 +1716,13 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
       const sortedActors: ActorRuntime[] = Array.from(actorsRef.current.values())
         .filter((a) => {
           if (!isDollhouse || !floorSplit) return true;
-          return isClubFloor ? floorSplit.clubKeys.has(a.key) : floorSplit.mainKeys.has(a.key);
+          return isClubFloor
+            ? floorSplit.clubKeys.has(a.key)
+            : isRoofFloor
+              ? floorSplit.roofKeys.has(a.key)
+              : isDormFloor
+                ? floorSplit.dormKeys.has(a.key)
+                : floorSplit.mainKeys.has(a.key);
         })
         .sort((a, b) => {
           const aGrab = gState.active && gState.isDragging && gState.actorKey === a.key ? 1 : 0;
@@ -1527,7 +1743,8 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
       }
       if (snap.settings.showPet && snap.settings.showDecorProps) {
         if (isDollhouse) {
-          const dhPets = getDollhousePetsState(isClubFloor ? 'club' : 'main', nowMs, snap.settings.reducedMotion);
+          const petMode = isClubFloor ? 'club' : isRoofFloor ? 'roof' : isDormFloor ? 'dorm' : 'main';
+          const dhPets = getDollhousePetsState(petMode, nowMs, snap.settings.reducedMotion);
           latestPetsRef.current = dhPets;
           for (const pet of dhPets) {
             queue.push({ kind: 'studio_pet', depth: pet.y + 1000, pet });
@@ -1581,6 +1798,8 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
 
       const spriteH = isDollhouse ? 84 : 60;
       const sel = selectedRef.current;
+      const cachedClubMotion = new Map<string, ReturnType<typeof computeClubActorMotion>>();
+      const cachedAnticRender = new Map<string, ActorLoungeRenderState | null>();
       for (const node of queue) {
         if (node.kind === 'furn') {
           renderFurnitureItem(
@@ -1616,10 +1835,15 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           );
           const clubMotion =
             isClubFloor && !isDragged
-              ? computeClubActorMotion(clubStateRef.current, a.key, nowMs, snap.settings.reducedMotion)
-              : null;
+              ? computeClubActorMotion(clubStateRef.current, a.key, nowMs, snap.settings.reducedMotion, clockNow)
+              : (isRoofFloor || isDormFloor) && !isDragged && a.extraSlot
+                ? computeExtraFloorMotion(a.extraSlot, nowMs, a.phaseOffsetMs, snap.settings.reducedMotion)
+                : null;
+          cachedClubMotion.set(a.key, clubMotion);
+          const anticRender = isExtraFloor ? null : getActorAnticRender(a);
+          cachedAnticRender.set(a.key, anticRender);
           const actorHeight =
-            clubMotion?.spriteHeight ?? (isClubFloor ? 76 : isDollhouse ? (a.isLiveBound ? 82 : 72) : 60);
+            clubMotion?.spriteHeight ?? (isExtraFloor ? 76 : isDollhouse ? (a.isLiveBound ? 82 : 72) : 60);
           renderChibiCharacter(ctx, {
             x: pos.x,
             y: pos.y,
@@ -1629,8 +1853,8 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
             spriteHeight: actorHeight,
             facingLeft: a.facingLeft,
             isTopExecutive: a.rosterId === 'emp-gm',
-            isStandbyDim: isDollhouse && !isClubFloor && !a.isLiveBound,
-            duelBadge: isClubFloor ? a.duelBadge : null,
+            isStandbyDim: isDollhouse && !isExtraFloor && !a.isLiveBound,
+            duelBadge: isExtraFloor ? a.duelBadge : null,
             clubMotion,
             stepProgress: a.stepProgress,
             workState: a.workState,
@@ -1642,7 +1866,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
             isDemo: a.isDemo,
             phaseOffsetMs: a.phaseOffsetMs,
             skipOverlay: true,
-            loungeAntic: isClubFloor ? null : getActorAnticRender(a),
+            loungeAntic: anticRender,
             grabState: isDragged
               ? {
                   active: true,
@@ -1663,6 +1887,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           nowMs,
           snap.settings.reducedMotion,
           Boolean(clubBackdrop),
+          clockNow,
         );
       }
 
@@ -1695,22 +1920,24 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
       }
       ctx.restore();
 
-      for (const sup of sortedActors) {
-        if (sup.wantLounge && sup.antic.phase === 'supervising' && isSupervisorArrived(sup) && sup.antic.partnerKey) {
-          const target = actorsRef.current.get(sup.antic.partnerKey);
-          if (target && target.wantLounge && target.antic.phase === 'whipped') {
-            const sPos = getActorDrawPos(sup);
-            const tPos = getActorDrawPos(target);
-            renderWhipSupervisionEffect(
-              ctx,
-              sPos.x,
-              sPos.y,
-              tPos.x,
-              tPos.y,
-              clockNow - sup.antic.startedAt,
-              Boolean(sup.antic.heartTip),
-              snap.settings.reducedMotion,
-            );
+      if (!isExtraFloor) {
+        for (const sup of sortedActors) {
+          if (sup.wantLounge && sup.antic.phase === 'supervising' && isSupervisorArrived(sup) && sup.antic.partnerKey) {
+            const target = actorsRef.current.get(sup.antic.partnerKey);
+            if (target && target.wantLounge && target.antic.phase === 'whipped') {
+              const sPos = getActorDrawPos(sup);
+              const tPos = getActorDrawPos(target);
+              renderWhipSupervisionEffect(
+                ctx,
+                sPos.x,
+                sPos.y,
+                tPos.x,
+                tPos.y,
+                clockNow - sup.antic.startedAt,
+                Boolean(sup.antic.heartTip),
+                snap.settings.reducedMotion,
+              );
+            }
           }
         }
       }
@@ -1736,7 +1963,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
             labelOffsetY += isDollhouse ? 12 : 16;
           }
         }
-        if (isDollhouse && !isClubFloor && a.dhRoomId) {
+        if (isDollhouse && !isExtraFloor && a.dhRoomId) {
           const room = getDollhouseRoomById(a.dhRoomId);
           if (room) {
             labelOffsetY = Math.min(labelOffsetY, Math.max(0, room.y + room.h - 24 - pos.y));
@@ -1744,12 +1971,10 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         }
         placedLabels.push({ x: pos.x, y: pos.y + labelOffsetY });
 
-        const clubMotion =
-          isClubFloor && !isDragged
-            ? computeClubActorMotion(clubStateRef.current, a.key, nowMs, snap.settings.reducedMotion)
-            : null;
+        const clubMotion = cachedClubMotion.get(a.key) ?? null;
+        const anticRender = cachedAnticRender.get(a.key) ?? null;
         const overlayHeight =
-          clubMotion?.spriteHeight ?? (isClubFloor ? 76 : isDollhouse ? (a.isLiveBound ? 82 : 72) : spriteH);
+          clubMotion?.spriteHeight ?? (isExtraFloor ? 76 : isDollhouse ? (a.isLiveBound ? 82 : 72) : spriteH);
         renderCharacterOverlay(ctx, {
           x: pos.x,
           y: pos.y,
@@ -1759,8 +1984,8 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           spriteHeight: overlayHeight,
           facingLeft: a.facingLeft,
           isTopExecutive: a.rosterId === 'emp-gm',
-          isStandbyDim: isDollhouse && !isClubFloor && !a.isLiveBound,
-          duelBadge: isClubFloor ? a.duelBadge : null,
+          isStandbyDim: isDollhouse && !isExtraFloor && !a.isLiveBound,
+          duelBadge: isExtraFloor ? a.duelBadge : null,
           clubMotion,
           stepProgress: a.stepProgress,
           workState: a.workState,
@@ -1772,7 +1997,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           isDemo: a.isDemo,
           phaseOffsetMs: a.phaseOffsetMs,
           labelOffsetY,
-          loungeAntic: isClubFloor ? null : getActorAnticRender(a),
+          loungeAntic: anticRender,
           grabState: isDragged
             ? {
                 active: true,
@@ -1795,16 +2020,44 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
 
       // Weather & Confetti particles (skipped in low-performance mode)
       if (!snap.settings.lowPerformanceMode && !snap.settings.reducedMotion) {
-        renderWeather(ctx, snap.settings.weather, weatherRef.current, viewW, viewH);
+        renderWeather(ctx, snap.settings.weather, weatherRef.current, viewW, viewH, dt);
       }
       if (confettiRef.current.length > 0) {
-        confettiRef.current = renderConfetti(ctx, confettiRef.current);
+        confettiRef.current = renderConfetti(ctx, confettiRef.current, dt);
       }
     };
 
+    const handleVisibilityChange = () => {
+      if (!document.hidden && !rafId) {
+        lastDraw = performance.now();
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    const handleNativeWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const factor = e.deltaY > 0 ? 0.92 : 1.08;
+      const prevZoom = cameraRef.current.zoom;
+      const nextZoom = Math.max(0.26, Math.min(2.1, prevZoom * factor));
+      if (nextZoom !== prevZoom) {
+        const rect = canvas.getBoundingClientRect();
+        const offsetX = e.clientX - rect.left - rect.width / 2;
+        const offsetY = e.clientY - rect.top - rect.height / 2;
+        const scale = nextZoom / prevZoom;
+        cameraRef.current.x = offsetX - (offsetX - cameraRef.current.x) * scale;
+        cameraRef.current.y = offsetY - (offsetY - cameraRef.current.y) * scale;
+      }
+      cameraRef.current.zoom = nextZoom;
+      reportZoom(nextZoom);
+    };
+    canvas.addEventListener('wheel', handleNativeWheel, { passive: false });
+
     rafId = requestAnimationFrame(tick);
     return () => {
-      cancelAnimationFrame(rafId);
+      if (rafId) cancelAnimationFrame(rafId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      canvas.removeEventListener('wheel', handleNativeWheel);
       window.removeEventListener('resize', resize);
       ro?.disconnect();
     };
@@ -1843,7 +2096,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         world.worldX >= ax - halfW &&
         world.worldX <= ax + halfW &&
         world.worldY >= ay - topH &&
-        world.worldY <= ay + 34
+        world.worldY <= ay + 18
       ) {
         return actor;
       }
@@ -1853,6 +2106,8 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
 
   // Pointer pan / idle-actor grab-and-drag / cursor-centered zoom / click hit-testing
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.button !== 0) return;
+    if (grabRef.current.active || dragRef.current.active) return;
     e.currentTarget.setPointerCapture?.(e.pointerId);
     const hit = hitTestActorAtClientPos(e.clientX, e.clientY);
     const world = clientToWorldPos(e.clientX, e.clientY);
@@ -1875,6 +2130,8 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         shakeEnergy: 0,
         dizzy: false,
         hoverRoomId: null,
+        hoverExtraSlotIdx: null,
+        hoverDropFloor: null,
         hoverTile: null,
       };
       return;
@@ -1901,10 +2158,23 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         clearAnticOnLiveBind(actorsRef.current, actor.key);
         actor.path = [];
         onIdleSelectRef.current?.(null);
+        onGrabbingChangeRef.current?.({ actorKey: actor.key, actorName: actor.name, hoverDropFloor: null });
         studioAudio.playTone('grab');
         e.currentTarget.style.cursor = 'grabbing';
       }
       if (g.isDragging) {
+        const dropEl =
+          e.clientX < 180 && typeof document.elementsFromPoint === 'function'
+            ? document
+                .elementsFromPoint(e.clientX, e.clientY)
+                .find((el) => el.closest?.('[data-drop-floor]'))
+                ?.closest('[data-drop-floor]')
+            : null;
+        const hoverDropFloor = dropEl?.getAttribute('data-drop-floor') ?? null;
+        if (actor && hoverDropFloor !== g.hoverDropFloor) {
+          g.hoverDropFloor = hoverDropFloor;
+          onGrabbingChangeRef.current?.({ actorKey: actor.key, actorName: actor.name, hoverDropFloor });
+        }
         const world = clientToWorldPos(e.clientX, e.clientY);
         if (world) {
           g.worldX = world.worldX;
@@ -1926,16 +2196,33 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
 
           const isDollhouse = (snapshotRef.current.settings.sceneMode ?? 'isometric') === 'dollhouse';
           const isClubFloor = isDollhouse && activeFloorRef.current === -1;
-          if (isClubFloor) {
+          const isRoofFloor = isDollhouse && activeFloorRef.current === 4;
+          const isDormFloor = isDollhouse && activeFloorRef.current === -2;
+          if (hoverDropFloor) {
+            g.hoverRoomId = null;
+            g.hoverExtraSlotIdx = null;
+            g.hoverTile = null;
+          } else if (isClubFloor) {
             g.hoverRoomId = hitTestClubRoom(world.worldX, world.worldY)?.id ?? null;
+            g.hoverExtraSlotIdx = null;
+            g.hoverTile = null;
+          } else if (isRoofFloor || isDormFloor) {
+            g.hoverRoomId = null;
+            g.hoverExtraSlotIdx = hitTestExtraFloorSlot(
+              isRoofFloor ? ROOF_SLOTS : DORM_SLOTS,
+              world.worldX,
+              world.worldY,
+            );
             g.hoverTile = null;
           } else if (isDollhouse) {
             g.hoverRoomId = hitTestDollhouseRoom(world.worldX, world.worldY)?.id ?? null;
+            g.hoverExtraSlotIdx = null;
             g.hoverTile = null;
           } else {
             const raw = screenToTile(world.worldX, world.worldY);
             g.hoverTile = findNearestWalkable(Math.round(raw.x), Math.round(raw.y), BLOCKED_SET);
             g.hoverRoomId = null;
+            g.hoverExtraSlotIdx = null;
           }
         }
       }
@@ -1955,31 +2242,66 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
 
     const worldHover = clientToWorldPos(e.clientX, e.clientY);
     const isDollhouseHover = (snapshotRef.current.settings.sceneMode ?? 'isometric') === 'dollhouse';
-    const isClubHover = isDollhouseHover && activeFloorRef.current === -1;
+    const currFloorHover = activeFloorRef.current;
+
+    // Prioritize top return portals, then actors (so Dorm wardrobe/souvenir fixtures never swallow clicks on nearby employees)
     if (isDollhouseHover && worldHover) {
-      if (isClubHover && hitTestClubReturnPortal(worldHover.worldX, worldHover.worldY)) {
+      if (currFloorHover === -1 && hitTestClubReturnPortal(worldHover.worldX, worldHover.worldY)) {
         portalHoverRef.current = 'to_main';
         hoveredKeyRef.current = null;
         e.currentTarget.style.cursor = 'pointer';
         return;
       }
-      if (!isClubHover && hitTestDollhouseClubPortal(worldHover.worldX, worldHover.worldY)) {
+      if (currFloorHover === 4 && hitTestRoofReturnPortal(worldHover.worldX, worldHover.worldY)) {
+        portalHoverRef.current = 'to_main';
+        hoveredKeyRef.current = null;
+        e.currentTarget.style.cursor = 'pointer';
+        return;
+      }
+      if (currFloorHover === -2 && hitTestDormReturnPortal(worldHover.worldX, worldHover.worldY)) {
+        portalHoverRef.current = 'to_main';
+        hoveredKeyRef.current = null;
+        e.currentTarget.style.cursor = 'pointer';
+        return;
+      }
+      if (
+        currFloorHover >= 0 &&
+        currFloorHover <= 3 &&
+        hitTestDollhouseClubPortal(worldHover.worldX, worldHover.worldY)
+      ) {
         portalHoverRef.current = 'to_club';
         hoveredKeyRef.current = null;
         e.currentTarget.style.cursor = 'pointer';
         return;
       }
     }
-    portalHoverRef.current = null;
 
     const hovered = hitTestActorAtClientPos(e.clientX, e.clientY);
     hoveredKeyRef.current = hovered?.key ?? null;
     if (hovered) {
+      portalHoverRef.current = null;
       e.currentTarget.style.cursor = hovered.wantLounge ? 'grab' : 'pointer';
-    } else if (worldHover && hitTestDollhousePets(latestPetsRef.current, worldHover.worldX, worldHover.worldY)) {
+      return;
+    }
+
+    if (isDollhouseHover && worldHover && currFloorHover === -2) {
+      if (hitTestDormWardrobePortal(worldHover.worldX, worldHover.worldY)) {
+        portalHoverRef.current = 'dorm_wardrobe';
+        e.currentTarget.style.cursor = 'pointer';
+        return;
+      }
+      if (hitTestDormSouvenirPortal(worldHover.worldX, worldHover.worldY)) {
+        portalHoverRef.current = 'dorm_souvenir';
+        e.currentTarget.style.cursor = 'pointer';
+        return;
+      }
+    }
+    portalHoverRef.current = null;
+
+    if (worldHover && hitTestDollhousePets(latestPetsRef.current, worldHover.worldX, worldHover.worldY)) {
       e.currentTarget.style.cursor = 'pointer';
     } else {
-      e.currentTarget.style.cursor = 'default';
+      e.currentTarget.style.cursor = '';
     }
   };
 
@@ -1992,13 +2314,76 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
       g.isDragging = false;
       g.pointerId = null;
       g.actorKey = null;
+      g.hoverExtraSlotIdx = null;
+      g.hoverDropFloor = null;
+      e.currentTarget.releasePointerCapture?.(e.pointerId);
 
       if (wasDragging) {
+        onGrabbingChangeRef.current?.(null);
         const actor = snapshotGrab.actorKey ? actorsRef.current.get(snapshotGrab.actorKey) : undefined;
         if (actor && actor.wantLounge) {
           const now = Date.now();
           const isDollhouse = (snapshotRef.current.settings.sceneMode ?? 'isometric') === 'dollhouse';
-          const isClubFloor = isDollhouse && activeFloorRef.current === -1;
+          const currFloor = activeFloorRef.current;
+          const isClubFloor = isDollhouse && currFloor === -1;
+          const isRoofFloor = isDollhouse && currFloor === 4;
+          const isDormFloor = isDollhouse && currFloor === -2;
+          const currArea: DollhouseArea = isClubFloor
+            ? 'club'
+            : isRoofFloor
+              ? 'roof'
+              : isDormFloor
+                ? 'dorm'
+                : 'main';
+
+          // Check cross-floor drag drop onto left navigation floor buttons
+          const dropEl =
+            typeof document.elementsFromPoint === 'function'
+              ? document
+                  .elementsFromPoint(e.clientX, e.clientY)
+                  .find((el) => el.closest?.('[data-drop-floor]'))
+                  ?.closest('[data-drop-floor]')
+              : null;
+          const dropTarget = dropEl?.getAttribute('data-drop-floor');
+          if (isDollhouse && dropTarget) {
+            const areaLabels: Record<string, { area: DollhouseArea; roomId?: string; label: string }> = {
+              roof: { area: 'roof', label: '☁️ 星愿天台花园' },
+              club: { area: 'club', label: '🎮 B1 潮玩会所' },
+              dorm: { area: 'dorm', label: '🛏️ B2 星梦宿舍' },
+              main: { area: 'main', label: '🏛️ 主楼工位' },
+              '3': { area: 'main', roomId: 'dh-hq', label: '3F 主楼' },
+              '2': { area: 'main', roomId: 'dh-eng', label: '2F 主楼' },
+              '1': { area: 'main', roomId: 'dh-lounge', label: '1F 主楼' },
+            };
+            const dest = areaLabels[dropTarget];
+            if (dest && (dest.area !== currArea || dest.roomId)) {
+              const liveOccupiedInDest =
+                dest.roomId &&
+                Array.from(actorsRef.current.values()).some(
+                  (other) => other.key !== actor.key && !other.wantLounge && other.dhRoomId === dest.roomId,
+                );
+              manualClubOverridesRef.current.delete(actor.key);
+              manualRoofSlotsRef.current.delete(actor.key);
+              manualDormSlotsRef.current.delete(actor.key);
+              clubStateRef.current.lastParticipantSig = '';
+              actor.dhFloorLock = dest.area;
+              actor.dhLastArea = null;
+              if (dest.roomId) {
+                actor.dhRoomId = liveOccupiedInDest ? 'dh-lounge' : dest.roomId;
+              }
+              actor.manualHoldUntil = now + 300_000;
+              onEarnSouvenirRef.current?.('move');
+              studioAudio.playTone('drop');
+              onClubEventRef.current?.(
+                liveOccupiedInDest
+                  ? `ℹ️ 「${dest.label}」正在真实工作中，已将 ${actor.name} 安排到 1F 休息区待命～`
+                  : `🪽 已将 ${actor.name} 送往「${dest.label}」（保留 5 分钟）`,
+              );
+              e.currentTarget.style.cursor = 'grab';
+              return;
+            }
+          }
+
           if (isClubFloor) {
             const dropClub = hitTestClubRoom(snapshotGrab.worldX, snapshotGrab.worldY);
             if (dropClub) {
@@ -2019,13 +2404,47 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
             actor.dhX = snapshotGrab.worldX;
             actor.dhY = snapshotGrab.worldY;
             actor.dhInitialized = true;
+            actor.dhLastArea = 'club';
+          } else if (isRoofFloor || isDormFloor) {
+            const slots = isRoofFloor ? ROOF_SLOTS : DORM_SLOTS;
+            const manualMap = isRoofFloor ? manualRoofSlotsRef.current : manualDormSlotsRef.current;
+            const targetIdx = hitTestExtraFloorSlot(slots, snapshotGrab.worldX, snapshotGrab.worldY);
+            // Evict any other actor previously pinned to the exact same slot
+            for (const [otherKey, otherIdx] of manualMap.entries()) {
+              if (otherKey !== actor.key && otherIdx === targetIdx) {
+                manualMap.delete(otherKey);
+              }
+            }
+            manualMap.set(actor.key, targetIdx);
+            const targetSlot = slots[targetIdx];
+            actor.dhFloorLock = currArea;
+            actor.dhLastArea = currArea;
+            actor.dhX = targetSlot.x;
+            actor.dhY = targetSlot.y;
+            actor.dhTargetX = targetSlot.x;
+            actor.dhTargetY = targetSlot.y;
+            actor.dhInitialized = true;
+            actor.facingLeft = targetSlot.facingLeft;
+            actor.manualHoldUntil = now + 300_000;
+            onClubEventRef.current?.(
+              snapshotGrab.dizzy
+                ? `😵 ${actor.name}：晃晕啦，先在「${targetSlot.badge}」歇会儿！`
+                : `${isRoofFloor ? '☁️' : '🛏️'} ${actor.name} 已换到「${targetSlot.badge}」`,
+            );
           } else if (isDollhouse) {
-            const dropRoom =
+            const rawRoom =
               hitTestDollhouseRoom(snapshotGrab.worldX, snapshotGrab.worldY) ??
               getDollhouseRoomForDepartment('lounge');
+            const liveOccupied = Array.from(actorsRef.current.values()).some(
+              (other) => other.key !== actor.key && !other.wantLounge && other.dhRoomId === rawRoom.id,
+            );
+            const dropRoom = liveOccupied ? getDollhouseRoomForDepartment('lounge') : rawRoom;
             actor.dhRoomId = dropRoom.id;
             actor.dhFloorLock = 'main';
+            actor.dhLastArea = 'main';
             manualClubOverridesRef.current.delete(actor.key);
+            manualRoofSlotsRef.current.delete(actor.key);
+            manualDormSlotsRef.current.delete(actor.key);
             actor.dhX = snapshotGrab.worldX;
             actor.dhY = snapshotGrab.worldY;
             actor.dhInitialized = true;
@@ -2034,11 +2453,18 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
               phase: 'caught',
               startedAt: now,
               expiresAt: now + 2000,
-              bubbleText: snapshotGrab.dizzy
-                ? `😵 ${actor.name}：老板晃得我好晕！`
-                : `✨ ${actor.name} 搬进「${dropRoom.label}」啦`,
+              bubbleText: liveOccupied
+                ? `ℹ️ 「${rawRoom.label}」工作中，先回休息区待命！`
+                : snapshotGrab.dizzy
+                  ? `😵 ${actor.name}：老板晃得我好晕！`
+                  : `✨ ${actor.name} 搬进「${dropRoom.label}」啦`,
               partnerKey: null,
             };
+            if (liveOccupied) {
+              onClubEventRef.current?.(
+                `ℹ️ 「${rawRoom.label}」正有员工真实工作中，已将 ${actor.name} 安排到 1F 休息区待命～`,
+              );
+            }
           } else {
             const raw = screenToTile(snapshotGrab.worldX, snapshotGrab.worldY);
             const safe = findNearestWalkable(Math.round(raw.x), Math.round(raw.y), BLOCKED_SET) ?? {
@@ -2067,6 +2493,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
               partnerKey: null,
             };
           }
+          onEarnSouvenirRef.current?.('move');
           studioAudio.playTone('drop');
         }
         e.currentTarget.style.cursor = 'grab';
@@ -2082,15 +2509,31 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
 
     const worldClick = clientToWorldPos(e.clientX, e.clientY);
     const isDollhouseClick = (snapshotRef.current.settings.sceneMode ?? 'isometric') === 'dollhouse';
-    const isClubClick = isDollhouseClick && activeFloorRef.current === -1;
+    const currFloorClick = activeFloorRef.current;
     if (isDollhouseClick && worldClick) {
-      if (isClubClick && hitTestClubReturnPortal(worldClick.worldX, worldClick.worldY)) {
+      if (currFloorClick === -1 && hitTestClubReturnPortal(worldClick.worldX, worldClick.worldY)) {
         studioAudio.playTone('click');
         onIdleSelectRef.current?.(null);
         onRequestFloorRef.current?.(0);
         return;
       }
-      if (!isClubClick && hitTestDollhouseClubPortal(worldClick.worldX, worldClick.worldY)) {
+      if (currFloorClick === 4 && hitTestRoofReturnPortal(worldClick.worldX, worldClick.worldY)) {
+        studioAudio.playTone('click');
+        onIdleSelectRef.current?.(null);
+        onRequestFloorRef.current?.(0);
+        return;
+      }
+      if (currFloorClick === -2 && hitTestDormReturnPortal(worldClick.worldX, worldClick.worldY)) {
+        studioAudio.playTone('click');
+        onIdleSelectRef.current?.(null);
+        onRequestFloorRef.current?.(0);
+        return;
+      }
+      if (
+        currFloorClick >= 0 &&
+        currFloorClick <= 3 &&
+        hitTestDollhouseClubPortal(worldClick.worldX, worldClick.worldY)
+      ) {
         studioAudio.playTone('click');
         onIdleSelectRef.current?.(null);
         onRequestFloorRef.current?.(-1);
@@ -2100,9 +2543,24 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
 
     const hit = hitTestActorAtClientPos(e.clientX, e.clientY);
 
+    if (!hit && isDollhouseClick && worldClick && currFloorClick === -2) {
+      if (hitTestDormWardrobePortal(worldClick.worldX, worldClick.worldY)) {
+        studioAudio.playTone('click');
+        onOpenModalRequestRef.current?.('customize');
+        return;
+      }
+      if (hitTestDormSouvenirPortal(worldClick.worldX, worldClick.worldY)) {
+        studioAudio.playTone('click');
+        onOpenModalRequestRef.current?.('souvenirs');
+        return;
+      }
+    }
+
     if (hit && hit.wantLounge && hit.rosterId) {
       const now = Date.now();
-      const wasSlacking = hit.antic.phase === 'slacking';
+      const isExtraFloorClick =
+        isDollhouseClick && (currFloorClick === -1 || currFloorClick === 4 || currFloorClick === -2);
+      const wasSlacking = !isExtraFloorClick && hit.antic.phase === 'slacking';
       const caughtKind = hit.antic.slackingKind;
       if (wasSlacking) {
         hit.antic = startCaughtAntic(now, hit.name, true);
@@ -2153,6 +2611,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           bubble: line,
         });
         studioAudio.playTone('coax');
+        onEarnSouvenirRef.current?.('pet');
         onIdleSelectRef.current?.(null);
         onSelect(null);
         onClubEventRef.current?.(`🐾 ${petHit.def.name}：${line}`);
@@ -2164,23 +2623,6 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
       onIdleSelectRef.current?.(null);
       onSelect(null);
     }
-  };
-
-  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-    const canvas = canvasRef.current;
-    const factor = e.deltaY > 0 ? 0.92 : 1.08;
-    const prevZoom = cameraRef.current.zoom;
-    const nextZoom = Math.max(0.26, Math.min(2.1, prevZoom * factor));
-    if (canvas && nextZoom !== prevZoom) {
-      const rect = canvas.getBoundingClientRect();
-      const offsetX = e.clientX - rect.left - rect.width / 2;
-      const offsetY = e.clientY - rect.top - rect.height / 2;
-      const scale = nextZoom / prevZoom;
-      cameraRef.current.x = offsetX - (offsetX - cameraRef.current.x) * scale;
-      cameraRef.current.y = offsetY - (offsetY - cameraRef.current.y) * scale;
-    }
-    cameraRef.current.zoom = nextZoom;
-    reportZoom(nextZoom);
   };
 
   return (
@@ -2198,11 +2640,13 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         grabRef.current.isDragging = false;
         grabRef.current.pointerId = null;
         grabRef.current.actorKey = null;
+        grabRef.current.hoverExtraSlotIdx = null;
+        grabRef.current.hoverDropFloor = null;
+        onGrabbingChangeRef.current?.(null);
       }}
       onPointerLeave={() => {
         hoveredKeyRef.current = null;
       }}
-      onWheel={handleWheel}
     />
   );
 };

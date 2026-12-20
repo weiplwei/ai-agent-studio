@@ -5,7 +5,21 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const STUDIO_HOOK_URL = process.env.STUDIO_HOOK_URL || 'http://127.0.0.1:4318/api/hooks/event';
-const LOCK_PATH = path.join(os.tmpdir(), 'ai-agent-studio-autostart.lock');
+const HOOK_PORT = (() => {
+  try {
+    return new URL(STUDIO_HOOK_URL).port || '4318';
+  } catch {
+    return '4318';
+  }
+})();
+const USER_TAG = (() => {
+  try {
+    return (os.userInfo().username || 'default').replace(/[^a-zA-Z0-9_-]/g, '_');
+  } catch {
+    return 'default';
+  }
+})();
+const LOCK_PATH = path.join(os.tmpdir(), `ai-agent-studio-autostart-${USER_TAG}-${HOOK_PORT}.lock`);
 const AUTOSTART_EVENTS = new Set(['SessionStart', 'PreInvocation', 'PreToolUse']);
 
 function resolveServerEntry() {
@@ -28,7 +42,7 @@ function resolveServerEntry() {
   } catch {
     // ignore invalid studio-paths.json
   }
-  candidates.push(path.resolve(here, '..', '..', '..', 'packages', 'server', 'dist', 'index.js'));
+  candidates.push(path.resolve(here, '..', '..', '..', 'packages', 'server', 'dist', 'cli.js'));
 
   for (const p of candidates) {
     try {
@@ -40,22 +54,37 @@ function resolveServerEntry() {
   return null;
 }
 
+function acquireStartLock() {
+  try {
+    const fd = fs.openSync(LOCK_PATH, 'wx');
+    fs.writeFileSync(fd, String(Date.now()), 'utf8');
+    fs.closeSync(fd);
+    return true;
+  } catch (err) {
+    if (err && err.code === 'EEXIST') {
+      try {
+        const stat = fs.statSync(LOCK_PATH);
+        if (Date.now() - stat.mtimeMs >= 6000) {
+          fs.unlinkSync(LOCK_PATH);
+          const fd = fs.openSync(LOCK_PATH, 'wx');
+          fs.writeFileSync(fd, String(Date.now()), 'utf8');
+          fs.closeSync(fd);
+          return true;
+        }
+      } catch {
+        // another process won the race
+      }
+      return false;
+    }
+    return true;
+  }
+}
+
 function tryAutoStartStudio(hookEventName) {
   if (!AUTOSTART_EVENTS.has(hookEventName)) return;
   const serverEntry = resolveServerEntry();
   if (!serverEntry) return;
-
-  try {
-    if (fs.existsSync(LOCK_PATH)) {
-      const rawTs = Number(fs.readFileSync(LOCK_PATH, 'utf8').trim());
-      if (Number.isFinite(rawTs) && Date.now() - rawTs < 6000) {
-        return;
-      }
-    }
-    fs.writeFileSync(LOCK_PATH, String(Date.now()), 'utf8');
-  } catch {
-    // ignore lock write failure
-  }
+  if (!acquireStartLock()) return;
 
   const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const bundledWebDir = path.join(pluginRoot, 'web');
@@ -69,6 +98,7 @@ function tryAutoStartStudio(hookEventName) {
       env: {
         ...process.env,
         STUDIO_HOST_BOUND: '1',
+        STUDIO_PORT: HOOK_PORT,
         STUDIO_WATCH_LS_ADDRESS: process.env.ANTIGRAVITY_LS_ADDRESS || '',
         ...(fs.existsSync(path.join(bundledWebDir, 'index.html'))
           ? { STUDIO_WEB_DIST_DIR: bundledWebDir }
@@ -100,7 +130,7 @@ async function main() {
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 220);
+  const timer = setTimeout(() => controller.abort(), 650);
   try {
     const resp = await fetch(STUDIO_HOOK_URL, {
       method: 'POST',

@@ -209,4 +209,113 @@ describe('HTTP + WebSocket Server Integration', () => {
     expect(demoState.roster.find((r) => r.id === 'emp-gm')?.appearance.crosspetId).toBe('gemini-magician');
     booted.demoAdapter.stop();
   });
+
+  it('enforces Origin/Host/Sidecar-token security, blocks path traversal, and returns 400/413 on bad JSON bodies', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-sec-'));
+    const dataDir = path.join(tmpRoot, 'data');
+    const brainDir = path.join(tmpRoot, 'brain');
+    const webDir = path.join(tmpRoot, 'web');
+    const siblingDir = path.join(tmpRoot, 'web-secret');
+    fs.mkdirSync(brainDir, { recursive: true });
+    fs.mkdirSync(webDir, { recursive: true });
+    fs.mkdirSync(siblingDir, { recursive: true });
+    fs.writeFileSync(path.join(webDir, 'index.html'), '<html>ok</html>', 'utf8');
+    fs.writeFileSync(path.join(siblingDir, 'leak.txt'), 'SECRET_SIBLING', 'utf8');
+
+    const booted = await bootStudioServer({
+      host: '127.0.0.1',
+      port: 0,
+      dataDir,
+      antigravityBrainDir: brainDir,
+      webDistDir: webDir,
+      sidecarToken: 'sec-tok-123',
+      processEnv: {},
+    });
+
+    cleanups.push(async () => {
+      await booted.shutdown();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    });
+
+    const baseUrl = `http://127.0.0.1:${booted.serverHandle.port}`;
+
+    // Origin: null must be rejected with 403 and never emit Access-Control-Allow-Origin: *
+    const nullOrigin = await fetch(`${baseUrl}/api/state`, { headers: { Origin: 'null' } });
+    expect(nullOrigin.status).toBe(403);
+    expect(nullOrigin.headers.get('access-control-allow-origin')).toBeNull();
+
+    // Evil external origin must be rejected
+    const evilOrigin = await fetch(`${baseUrl}/api/settings`, {
+      method: 'POST',
+      headers: { Origin: 'https://evil.example.com', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ muted: false }),
+    });
+    expect(evilOrigin.status).toBe(403);
+
+    // Non-loopback Host header must be rejected (DNS rebinding protection)
+    const badHostStatus = await new Promise<number>((resolve, reject) => {
+      const req = http.request(
+        {
+          hostname: '127.0.0.1',
+          port: booted.serverHandle.port,
+          path: '/api/health',
+          headers: { Host: 'rebind.evil.com' },
+        },
+        (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        },
+      );
+      req.on('error', reject);
+      req.end();
+    });
+    expect(badHostStatus).toBe(403);
+
+    // plugin:// origin must supply matching X-Sidecar-Token
+    const missingTok = await fetch(`${baseUrl}/api/state`, {
+      headers: { Origin: 'plugin://antigravity-studio' },
+    });
+    expect(missingTok.status).toBe(403);
+    const validTok = await fetch(`${baseUrl}/api/state`, {
+      headers: { Origin: 'plugin://antigravity-studio', 'X-Sidecar-Token': 'sec-tok-123' },
+    });
+    expect(validTok.status).toBe(200);
+
+    // Evil WS origin must be rejected during upgrade
+    const wsRejected = await new Promise<boolean>((resolve) => {
+      const badWs = new WebSocket(`ws://127.0.0.1:${booted.serverHandle.port}/ws`, {
+        headers: { Origin: 'https://evil.example.com' },
+      });
+      badWs.on('unexpected-response', (_req, res) => {
+        resolve(res.statusCode === 403);
+      });
+      badWs.on('error', () => {
+        resolve(true);
+      });
+      badWs.on('open', () => {
+        badWs.close();
+        resolve(false);
+      });
+    });
+    expect(wsRejected).toBe(true);
+
+    // Static path traversal (sibling prefix / ..) must not leak secret file
+    const trav = await fetch(`${baseUrl}/../web-secret/leak.txt`);
+    expect(await trav.text()).not.toContain('SECRET_SIBLING');
+
+    // Invalid JSON -> 400; Oversized JSON -> 413
+    const badJson = await fetch(`${baseUrl}/api/settings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{not-valid-json',
+    });
+    expect(badJson.status).toBe(400);
+
+    const huge = await fetch(`${baseUrl}/api/settings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pad: 'a'.repeat(300 * 1024) }),
+    });
+    expect(huge.status).toBe(413);
+  });
 });

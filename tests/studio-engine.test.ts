@@ -300,4 +300,97 @@ describe('StudioEngine & HookAdapter', () => {
     engine.sweepStaleAgents(-1);
     expect(engine.getSnapshot('live').roster.find((r) => r.id === 'emp-gm')?.boundAgentId).toBeNull();
   });
+
+  it('does not inflate XP, completed count, celebration, or history.jsonl on historical replay, and keeps liveness/attention accurate', () => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-replay-'));
+    tempDirs.push(dataDir);
+
+    const store = new JsonStore(dataDir);
+    const engine = new StudioEngine({
+      store,
+      defaultSettings: DEFAULT_SETTINGS,
+      defaultRouting: DEFAULT_MODEL_ROUTING_POLICY,
+      capabilities: DUMMY_CAPS,
+    });
+
+    const oldTs = new Date(Date.now() - 300_000).toISOString();
+    engine.applyEvent({
+      id: 'hist-tool-1',
+      dedupeKey: 'hist-tool-1',
+      type: 'tool.started',
+      timestamp: oldTs,
+      source: 'transcript',
+      isDemo: false,
+      conversationId: 'conv-replay-1',
+      toolName: 'edit_file',
+      isRunning: false,
+      isHistoricalReplay: true,
+    });
+    engine.applyEvent({
+      id: 'hist-done-1',
+      dedupeKey: 'hist-done-1',
+      type: 'task.completed',
+      timestamp: oldTs,
+      source: 'transcript',
+      isDemo: false,
+      conversationId: 'conv-replay-1',
+      isRunning: false,
+      isHistoricalReplay: true,
+    });
+
+    let snap = engine.getSnapshot('live');
+    expect(snap.celebrationTrigger).toBe(0);
+    expect(snap.roster.every((r) => r.xp === 0 && r.completedTasksCount === 0 && r.boundAgentId === null)).toBe(true);
+    expect(fs.existsSync(path.join(dataDir, 'history.jsonl'))).toBe(false);
+
+    // syncAgentLiveness(true) must refresh updatedAt so long-running tasks don't flicker stale
+    const activeId = 'conv-active-long';
+    engine.applyEvent({
+      id: 'act-start',
+      dedupeKey: 'act-start',
+      type: 'session.created',
+      timestamp: new Date(Date.now() - 60_000).toISOString(),
+      source: 'hook',
+      isDemo: false,
+      conversationId: activeId,
+      isRunning: true,
+    });
+    engine.syncAgentLiveness(activeId, { isRunning: true });
+    engine.sweepStaleAgents(20_000);
+    expect(engine.getSnapshot('live').agents.find((a) => a.id === activeId)?.isLive).toBe(true);
+
+    // approval.requested sets both alert & awaiting_approval — must count as 1, not 2
+    engine.applyEvent({
+      id: 'act-ask',
+      dedupeKey: 'act-ask',
+      type: 'approval.requested',
+      timestamp: new Date().toISOString(),
+      source: 'hook',
+      isDemo: false,
+      conversationId: activeId,
+      waitingReason: 'Need permission',
+      isRunning: true,
+    });
+    expect(engine.getSnapshot('live').metrics.attentionRequiredCount).toBe(1);
+
+    // agent.cancelled must clear agent.rosterEmployeeId as well as emp.boundAgentId
+    engine.applyEvent({
+      id: 'act-cancel',
+      dedupeKey: 'act-cancel',
+      type: 'agent.cancelled',
+      timestamp: new Date().toISOString(),
+      source: 'hook',
+      isDemo: false,
+      conversationId: activeId,
+      isRunning: false,
+    });
+    snap = engine.getSnapshot('live');
+    expect(snap.agents.find((a) => a.id === activeId)?.rosterEmployeeId).toBeNull();
+    expect(snap.roster.every((r) => r.boundAgentId === null)).toBe(true);
+
+    // Partial/empty model routing update must deep-merge safely without crashing createTask
+    engine.updateModelRouting({});
+    const task = engine.createTask({ title: 'Safe routing', prompt: 'hello' });
+    expect(task.recommendedModelAlias).toBeTruthy();
+  });
 });

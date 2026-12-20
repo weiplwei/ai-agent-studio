@@ -4,6 +4,9 @@ class CozyAudioManager {
 
   setMuted(muted: boolean): void {
     this.muted = muted;
+    if (muted && this.ctx && this.ctx.state === 'running') {
+      void this.ctx.suspend().catch(() => {});
+    }
   }
 
   playTone(kind: 'click' | 'notify' | 'success' | 'alert' | 'bonk' | 'whip' | 'coax' | 'megaphone' | 'grab' | 'drop'): void {
@@ -19,6 +22,14 @@ class CozyAudioManager {
       const gain = this.ctx.createGain();
       osc.connect(gain);
       gain.connect(this.ctx.destination);
+      osc.onended = () => {
+        try {
+          osc.disconnect();
+          gain.disconnect();
+        } catch {
+          // ignore
+        }
+      };
 
       const now = this.ctx.currentTime;
       if (kind === 'click') {

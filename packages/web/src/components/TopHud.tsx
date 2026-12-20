@@ -146,7 +146,7 @@ export const TopHud: React.FC<TopHudProps> = ({
             <div className="popover-section-label">工作室场景</div>
             <div className="popover-chip-row">
               {([
-                ['dollhouse', '✨ 星愿浮岛 (3F)'],
+                ['dollhouse', '✨ 星愿浮岛'],
                 ['isometric', '🏡 2.5D 等距视角'],
               ] as Array<[SceneMode, string]>).map(([id, label]) => (
                 <button

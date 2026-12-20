@@ -1,10 +1,11 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { WebSocketServer, WebSocket } from 'ws';
-import type { StudioSnapshot } from '@studio/shared';
+import { redactText, type StudioSnapshot, type StudioTaskStatus, type TaskPriority } from '@studio/shared';
 import type { StudioEventBus } from '../core/event-bus.js';
 import type { StudioEngine } from '../core/studio-engine.js';
 import type { ConversationApiAdapter } from '../adapters/conversation-api-adapter.js';
@@ -39,29 +40,55 @@ export interface StudioServerHandle {
   close: () => Promise<void>;
 }
 
+class HttpError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
 function sendJson(res: http.ServerResponse, status: number, payload: unknown): void {
+  if (res.headersSent) return;
   const body = JSON.stringify(payload);
-  res.writeHead(status, {
+  const headers: Record<string, string> = {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
-  });
+  };
+  if (status === 413) {
+    headers.Connection = 'close';
+  }
+  res.writeHead(status, headers);
   res.end(body);
+}
+
+function decodeRouteParam(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    throw new HttpError(400, 'Invalid URL encoding in path parameter');
+  }
 }
 
 async function readJsonBody(req: http.IncomingMessage, maxBytes = 256 * 1024): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let total = 0;
+    let settled = false;
     req.on('data', (chunk: Buffer) => {
+      if (settled) return;
       total += chunk.length;
       if (total > maxBytes) {
-        reject(new Error('Request body too large'));
-        req.destroy();
+        settled = true;
+        req.resume();
+        reject(new HttpError(413, 'Request body too large'));
         return;
       }
       chunks.push(chunk);
     });
     req.on('end', () => {
+      if (settled) return;
+      settled = true;
       const text = Buffer.concat(chunks).toString('utf8').trim();
       if (!text) {
         resolve({});
@@ -70,10 +97,14 @@ async function readJsonBody(req: http.IncomingMessage, maxBytes = 256 * 1024): P
       try {
         resolve(JSON.parse(text));
       } catch {
-        reject(new Error('Invalid JSON body'));
+        reject(new HttpError(400, 'Invalid JSON body'));
       }
     });
-    req.on('error', reject);
+    req.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
   });
 }
 
@@ -113,26 +144,57 @@ function loadSidecarPreloadJs(): string {
   return FALLBACK_PRELOAD_JS;
 }
 
-const ALLOWED_CORS_ORIGIN_RE = /^(?:plugin:\/\/[a-z0-9._-]+|vscode-webview:\/\/[a-z0-9._-]+|vscode-file:\/\/[a-z0-9._-]*|https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?|https:\/\/[a-z0-9.-]+\.googleusercontent\.com)$/i;
+const ALLOWED_CORS_ORIGIN_RE = /^(?:plugin:\/\/[a-z0-9._-]+|vscode-webview:\/\/[a-z0-9._-]+|vscode-file:\/\/[a-z0-9._-]*|https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?|https:\/\/[a-z0-9.-]+\.googleusercontent\.com)$/i;
+const HOSTED_FRAME_ORIGIN_RE = /^(?:plugin:\/\/|vscode-webview:\/\/|vscode-file:\/\/)/i;
+const LOOPBACK_HOST_HEADER_RE = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/i;
 
-function applyCorsHeaders(req: http.IncomingMessage, res: http.ServerResponse): void {
-  if (req.headers['access-control-request-private-network'] === 'true' || (req.method ?? '').toUpperCase() === 'OPTIONS') {
+function isLoopbackHostHeader(hostHeader: string | undefined): boolean {
+  if (!hostHeader || !hostHeader.trim()) return true;
+  return LOOPBACK_HOST_HEADER_RE.test(hostHeader.trim());
+}
+
+function isAllowedOrigin(originHeader: string | undefined): boolean {
+  if (!originHeader || !originHeader.trim()) return true;
+  return ALLOWED_CORS_ORIGIN_RE.test(originHeader.trim());
+}
+
+function safeTokenEquals(provided: string, expected: string): boolean {
+  const a = Buffer.from(provided, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+function applyCorsHeaders(req: http.IncomingMessage, res: http.ServerResponse): boolean {
+  const originHeader = req.headers.origin;
+  if (typeof originHeader !== 'string' || !originHeader.trim()) return true;
+  const trimmed = originHeader.trim();
+  if (!ALLOWED_CORS_ORIGIN_RE.test(trimmed)) {
+    return false;
+  }
+  if (
+    req.headers['access-control-request-private-network'] === 'true' ||
+    (req.method ?? '').toUpperCase() === 'OPTIONS'
+  ) {
     res.setHeader('Access-Control-Allow-Private-Network', 'true');
   }
-  const originHeader = req.headers.origin;
-  if (typeof originHeader !== 'string' || !originHeader.trim()) return;
-  const trimmed = originHeader.trim();
-  if (trimmed === 'null') {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-  } else if (ALLOWED_CORS_ORIGIN_RE.test(trimmed)) {
-    res.setHeader('Access-Control-Allow-Origin', trimmed);
-    res.setHeader('Vary', 'Origin');
-  } else {
-    return;
-  }
+  res.setHeader('Access-Control-Allow-Origin', trimmed);
+  res.setHeader('Vary', 'Origin');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Sidecar-Token');
+  return true;
 }
+
+const VALID_TASK_PRIORITIES = new Set<TaskPriority>(['low', 'normal', 'high', 'urgent']);
+const VALID_TASK_STATUSES = new Set<StudioTaskStatus>([
+  'queued',
+  'blocked',
+  'running',
+  'awaiting_approval',
+  'completed',
+  'failed',
+  'cancelled',
+]);
 
 function renderHtmlEntry(
   htmlPath: string,
@@ -171,17 +233,40 @@ export async function startStudioHttpWsServer(opts: {
   demoAdapter: DemoAdapter;
 }): Promise<StudioServerHandle> {
   const { engine, bus, conversationApi, demoAdapter, webDistDir } = opts;
+  const expectedToken = (opts.sidecarToken ?? '').trim();
   const sseClients = new Set<http.ServerResponse>();
+  const dispatchingTaskIds = new Set<string>();
   const preloadJs = loadSidecarPreloadJs();
 
   const server = http.createServer(async (req, res) => {
     try {
-      applyCorsHeaders(req, res);
-      const url = new URL(req.url ?? '/', `http://${req.headers.host ?? '127.0.0.1'}`);
+      if (!isLoopbackHostHeader(req.headers.host)) {
+        sendJson(res, 403, { ok: false, error: 'Forbidden Host header' });
+        return;
+      }
+
+      const originAllowed = applyCorsHeaders(req, res);
+      let url: URL;
+      try {
+        url = new URL(req.url ?? '/', `http://${req.headers.host ?? '127.0.0.1'}`);
+      } catch {
+        sendJson(res, 400, { ok: false, error: 'Malformed request URL' });
+        return;
+      }
       const pathname = url.pathname;
       const method = (req.method ?? 'GET').toUpperCase();
 
+      if (!originAllowed && (pathname.startsWith('/api/') || (method !== 'GET' && method !== 'HEAD'))) {
+        sendJson(res, 403, { ok: false, error: 'Forbidden Origin' });
+        return;
+      }
+
       if (method === 'OPTIONS') {
+        if (!originAllowed) {
+          res.writeHead(403);
+          res.end();
+          return;
+        }
         res.writeHead(204);
         res.end();
         return;
@@ -196,6 +281,17 @@ export async function startStudioHttpWsServer(opts: {
           capabilities: engine.getCapabilities(),
         });
         return;
+      }
+
+      if (expectedToken && pathname.startsWith('/api/')) {
+        const providedHeader = req.headers['x-sidecar-token'];
+        const provided = typeof providedHeader === 'string' ? providedHeader.trim() : '';
+        const originStr = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+        const requiresToken = provided.length > 0 || HOSTED_FRAME_ORIGIN_RE.test(originStr);
+        if (requiresToken && !safeTokenEquals(provided, expectedToken)) {
+          sendJson(res, 403, { ok: false, error: 'Invalid or missing X-Sidecar-Token' });
+          return;
+        }
       }
 
       if (pathname === '/preload.js' && method === 'GET') {
@@ -239,9 +335,11 @@ export async function startStudioHttpWsServer(opts: {
         });
         res.write(`data: ${JSON.stringify({ type: 'snapshot', snapshot: engine.getSnapshot() })}\n\n`);
         sseClients.add(res);
-        req.on('close', () => {
+        const removeClient = () => {
           sseClients.delete(res);
-        });
+        };
+        req.on('close', removeClient);
+        res.on('error', removeClient);
         return;
       }
 
@@ -276,31 +374,34 @@ export async function startStudioHttpWsServer(opts: {
       }
 
       if (pathname === '/api/projects' && method === 'POST') {
-        const body = (await readJsonBody(req)) as { name?: string; workspacePath?: string; description?: string };
-        if (!body.name?.trim()) {
+        const body = (await readJsonBody(req)) as { name?: unknown; workspacePath?: unknown; description?: unknown };
+        const name = typeof body.name === 'string' ? body.name.trim() : '';
+        if (!name) {
           sendJson(res, 400, { ok: false, error: '项目名称不能为空' });
           return;
         }
         const project = engine.createProject({
-          name: body.name.trim(),
-          workspacePath: body.workspacePath ?? null,
-          description: body.description ?? '',
+          name,
+          workspacePath: typeof body.workspacePath === 'string' ? body.workspacePath : null,
+          description: typeof body.description === 'string' ? body.description : '',
         });
         sendJson(res, 201, { ok: true, project });
         return;
       }
 
       if (pathname === '/api/projects/switch' && method === 'POST') {
-        const body = (await readJsonBody(req)) as { projectId?: string | null };
-        engine.switchProject(body.projectId ?? null);
+        const body = (await readJsonBody(req)) as { projectId?: unknown };
+        const projectId = typeof body.projectId === 'string' ? body.projectId : null;
+        engine.switchProject(projectId);
         sendJson(res, 200, { ok: true, snapshot: engine.getSnapshot() });
         return;
       }
 
       const archiveMatch = pathname.match(/^\/api\/projects\/([^/]+)\/archive$/);
       if (archiveMatch && method === 'POST') {
-        const body = (await readJsonBody(req)) as { archived?: boolean };
-        const proj = engine.archiveProject(archiveMatch[1], body.archived ?? true);
+        const body = (await readJsonBody(req)) as { archived?: unknown };
+        const projectId = decodeRouteParam(archiveMatch[1]);
+        const proj = engine.archiveProject(projectId, typeof body.archived === 'boolean' ? body.archived : true);
         if (!proj) {
           sendJson(res, 404, { ok: false, error: '项目不存在' });
           return;
@@ -312,28 +413,41 @@ export async function startStudioHttpWsServer(opts: {
       // Tasks CRUD & Real Dispatch
       if (pathname === '/api/tasks' && method === 'POST') {
         const body = (await readJsonBody(req)) as {
-          projectId?: string;
-          title?: string;
-          prompt?: string;
-          priority?: 'low' | 'normal' | 'high' | 'urgent';
-          complexity?: 'simple' | 'medium' | 'complex';
-          highRisk?: boolean;
-          dependencies?: string[];
+          projectId?: unknown;
+          title?: unknown;
+          prompt?: unknown;
+          priority?: unknown;
+          complexity?: unknown;
+          highRisk?: unknown;
+          dependencies?: unknown;
           assignedDepartment?: Parameters<StudioEngine['createTask']>[0]['assignedDepartment'];
         };
-        if (!body.title?.trim() || !body.prompt?.trim()) {
+        const title = typeof body.title === 'string' ? body.title.trim() : '';
+        const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
+        if (!title || !prompt) {
           sendJson(res, 400, { ok: false, error: '任务标题和描述不能为空' });
           return;
         }
+        const deps = Array.isArray(body.dependencies)
+          ? body.dependencies.filter((d): d is string => typeof d === 'string')
+          : [];
+        const priority =
+          typeof body.priority === 'string' && VALID_TASK_PRIORITIES.has(body.priority as TaskPriority)
+            ? (body.priority as TaskPriority)
+            : undefined;
+        const complexity =
+          body.complexity === 'simple' || body.complexity === 'medium' || body.complexity === 'complex'
+            ? body.complexity
+            : undefined;
         const task = engine.createTask({
-          projectId: body.projectId,
-          title: body.title.trim(),
-          prompt: body.prompt.trim(),
-          priority: body.priority,
-          complexity: body.complexity,
-          highRisk: body.highRisk,
-          dependencies: body.dependencies,
-          assignedDepartment: body.assignedDepartment,
+          projectId: typeof body.projectId === 'string' ? body.projectId : undefined,
+          title,
+          prompt,
+          priority,
+          complexity,
+          highRisk: typeof body.highRisk === 'boolean' ? body.highRisk : undefined,
+          dependencies: deps,
+          assignedDepartment: typeof body.assignedDepartment === 'string' ? body.assignedDepartment : undefined,
         });
         sendJson(res, 201, { ok: true, task });
         return;
@@ -341,8 +455,28 @@ export async function startStudioHttpWsServer(opts: {
 
       const taskMatch = pathname.match(/^\/api\/tasks\/([^/]+)$/);
       if (taskMatch && method === 'PATCH') {
-        const body = (await readJsonBody(req)) as Record<string, unknown>;
-        const updated = engine.updateTask(taskMatch[1], body);
+        const taskId = decodeRouteParam(taskMatch[1]);
+        const rawBody = (await readJsonBody(req)) as Record<string, unknown>;
+        const patch: Parameters<StudioEngine['updateTask']>[1] = {};
+        if (typeof rawBody.priority === 'string' && VALID_TASK_PRIORITIES.has(rawBody.priority as TaskPriority)) {
+          patch.priority = rawBody.priority as TaskPriority;
+        }
+        if (typeof rawBody.status === 'string' && VALID_TASK_STATUSES.has(rawBody.status as StudioTaskStatus)) {
+          patch.status = rawBody.status as StudioTaskStatus;
+        }
+        if (rawBody.conversationId === null || typeof rawBody.conversationId === 'string') {
+          patch.conversationId = rawBody.conversationId;
+        }
+        if (rawBody.assignedAgentId === null || typeof rawBody.assignedAgentId === 'string') {
+          patch.assignedAgentId = rawBody.assignedAgentId;
+        }
+        if (rawBody.resultSummary === null || typeof rawBody.resultSummary === 'string') {
+          patch.resultSummary = rawBody.resultSummary;
+        }
+        if (rawBody.errorSummary === null || typeof rawBody.errorSummary === 'string') {
+          patch.errorSummary = rawBody.errorSummary;
+        }
+        const updated = engine.updateTask(taskId, patch);
         if (!updated) {
           sendJson(res, 404, { ok: false, error: '任务不存在' });
           return;
@@ -352,14 +486,18 @@ export async function startStudioHttpWsServer(opts: {
       }
 
       if (taskMatch && method === 'DELETE') {
-        const ok = engine.deleteTask(taskMatch[1]);
+        const ok = engine.deleteTask(decodeRouteParam(taskMatch[1]));
         sendJson(res, ok ? 200 : 404, { ok });
         return;
       }
 
       const dispatchMatch = pathname.match(/^\/api\/tasks\/([^/]+)\/dispatch$/);
       if (dispatchMatch && method === 'POST') {
-        const taskId = dispatchMatch[1];
+        const taskId = decodeRouteParam(dispatchMatch[1]);
+        if (dispatchingTaskIds.has(taskId)) {
+          sendJson(res, 409, { ok: false, error: '该任务正在派发中，请勿重复提交' });
+          return;
+        }
         const snap = engine.getSnapshot('live');
         const task = snap.tasks.find((t) => t.id === taskId);
         if (!task) {
@@ -370,7 +508,11 @@ export async function startStudioHttpWsServer(opts: {
           sendJson(res, 409, { ok: false, error: '该任务存在未完成的前置依赖任务，无法立即派发' });
           return;
         }
-        const runningCount = snap.agents.filter((a) => a.isLive).length;
+        if (task.status === 'running' || task.status === 'completed' || task.status === 'cancelled') {
+          sendJson(res, 409, { ok: false, error: `该任务当前状态为 ${task.status}，无法重复派发` });
+          return;
+        }
+        const runningCount = snap.agents.filter((a) => a.isLive).length + dispatchingTaskIds.size;
         if (runningCount >= snap.settings.maxConcurrency) {
           sendJson(res, 429, {
             ok: false,
@@ -387,25 +529,35 @@ export async function startStudioHttpWsServer(opts: {
           });
           return;
         }
-        const conv = await conversationApi.createConversation({
-          title: task.title,
-          modelAlias: task.recommendedModelAlias,
-          prompt: task.prompt,
-          tags: ['ai-agent-studio', task.assignedDepartment],
-        });
-        const updated = engine.updateTask(task.id, {
-          status: 'running',
-          conversationId: conv.id,
-        });
-        sendJson(res, 200, { ok: true, task: updated, conversation: conv });
+        dispatchingTaskIds.add(taskId);
+        try {
+          const conv = await conversationApi.createConversation({
+            title: task.title,
+            modelAlias: task.recommendedModelAlias,
+            prompt: task.prompt,
+            tags: ['ai-agent-studio', task.assignedDepartment],
+          });
+          const updated = engine.updateTask(task.id, {
+            status: 'running',
+            conversationId: conv.id,
+          });
+          sendJson(res, 200, { ok: true, task: updated, conversation: conv });
+        } finally {
+          dispatchingTaskIds.delete(taskId);
+        }
         return;
       }
 
       // Roster customization (accept both POST and PATCH for proxy/sandbox compatibility)
       const rosterMatch = pathname.match(/^\/api\/roster\/([^/]+)$/);
       if (rosterMatch && (method === 'PATCH' || method === 'POST')) {
+        const rosterId = decodeRouteParam(rosterMatch[1]);
         const body = (await readJsonBody(req)) as Parameters<StudioEngine['customizeRosterEmployee']>[1];
-        const emp = engine.customizeRosterEmployee(rosterMatch[1], body);
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+          sendJson(res, 400, { ok: false, error: 'Invalid roster patch payload' });
+          return;
+        }
+        const emp = engine.customizeRosterEmployee(rosterId, body);
         if (!emp) {
           sendJson(res, 404, { ok: false, error: '员工不存在' });
           return;
@@ -417,6 +569,10 @@ export async function startStudioHttpWsServer(opts: {
       // Settings & Model Routing
       if (pathname === '/api/settings' && (method === 'PATCH' || method === 'POST')) {
         const body = (await readJsonBody(req)) as Record<string, unknown>;
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+          sendJson(res, 400, { ok: false, error: 'Invalid settings payload' });
+          return;
+        }
         const settings = engine.updateSettings(body);
         sendJson(res, 200, { ok: true, settings, snapshot: engine.getSnapshot() });
         return;
@@ -424,6 +580,10 @@ export async function startStudioHttpWsServer(opts: {
 
       if (pathname === '/api/model-routing' && (method === 'PUT' || method === 'POST')) {
         const body = (await readJsonBody(req)) as Parameters<StudioEngine['updateModelRouting']>[0];
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+          sendJson(res, 400, { ok: false, error: 'Invalid model routing policy' });
+          return;
+        }
         const policy = engine.updateModelRouting(body);
         sendJson(res, 200, { ok: true, modelRouting: policy });
         return;
@@ -432,7 +592,7 @@ export async function startStudioHttpWsServer(opts: {
       // Git read-only inspection
       const gitMatch = pathname.match(/^\/api\/git\/([^/]+)$/);
       if (gitMatch && method === 'GET') {
-        const proj = engine.getProjectById(gitMatch[1], engine.getMode());
+        const proj = engine.getProjectById(decodeRouteParam(gitMatch[1]), engine.getMode());
         const gitInfo = await inspectGitWorkspace(proj?.workspacePath ?? null);
         sendJson(res, 200, gitInfo);
         return;
@@ -456,6 +616,8 @@ export async function startStudioHttpWsServer(opts: {
             slackingKind: url.searchParams.get('slackingKind') || undefined,
           },
           stickerDir,
+          process.env,
+          listing,
         );
         sendJson(res, 200, {
           ok: true,
@@ -508,10 +670,39 @@ export async function startStudioHttpWsServer(opts: {
       if (method === 'GET' && !pathname.startsWith('/api/')) {
         const isHtmlEntry = pathname === '/' || pathname === '/index.html';
         if (!isHtmlEntry) {
-          const safePath = pathname.replace(/^\/+/, '');
-          const resolved = path.resolve(webDistDir, safePath);
-          if (resolved.startsWith(path.resolve(webDistDir)) && fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
-            const ext = path.extname(resolved).toLowerCase();
+          let decodedPath: string;
+          try {
+            decodedPath = decodeURIComponent(pathname);
+          } catch {
+            sendJson(res, 400, { ok: false, error: 'Invalid path encoding' });
+            return;
+          }
+          if (decodedPath.includes('\0') || decodedPath.includes('\\')) {
+            sendJson(res, 400, { ok: false, error: 'Invalid static path' });
+            return;
+          }
+          const safePath = decodedPath.replace(/^\/+/, '');
+          if (safePath.startsWith('..') || /^[A-Za-z]:/.test(safePath) || safePath.split('/').includes('..')) {
+            sendJson(res, 403, { ok: false, error: 'Forbidden path' });
+            return;
+          }
+          const resolvedRoot = path.resolve(webDistDir);
+          const candidate = path.resolve(resolvedRoot, safePath);
+          let fileReal: string | null = null;
+          try {
+            if (fs.existsSync(resolvedRoot) && fs.existsSync(candidate)) {
+              const rootReal = fs.realpathSync(resolvedRoot);
+              const candidateReal = fs.realpathSync(candidate);
+              const rel = path.relative(rootReal, candidateReal);
+              if (rel && !rel.startsWith('..') && !path.isAbsolute(rel) && fs.statSync(candidateReal).isFile()) {
+                fileReal = candidateReal;
+              }
+            }
+          } catch {
+            fileReal = null;
+          }
+          if (fileReal) {
+            const ext = path.extname(fileReal).toLowerCase();
             const headers: Record<string, string> = {
               'Content-Type': MIME_TYPES[ext] ?? 'application/octet-stream',
             };
@@ -519,7 +710,12 @@ export async function startStudioHttpWsServer(opts: {
               headers['Cache-Control'] = 'public, max-age=86400';
             }
             res.writeHead(200, headers);
-            fs.createReadStream(resolved).pipe(res);
+            const stream = fs.createReadStream(fileReal);
+            stream.on('error', () => {
+              if (!res.headersSent) res.writeHead(500);
+              res.end();
+            });
+            stream.pipe(res);
             return;
           }
         }
@@ -551,10 +747,13 @@ export async function startStudioHttpWsServer(opts: {
 
       sendJson(res, 404, { ok: false, error: 'Not Found' });
     } catch (err) {
-      sendJson(res, 500, {
-        ok: false,
-        error: err instanceof Error ? err.message : 'Internal Server Error',
-      });
+      if (res.headersSent) {
+        res.end();
+        return;
+      }
+      const status = err instanceof HttpError ? err.status : 500;
+      const msg = err instanceof Error ? redactText(err.message, 240) : 'Internal Server Error';
+      sendJson(res, status, { ok: false, error: msg });
     }
   });
 
@@ -568,7 +767,22 @@ export async function startStudioHttpWsServer(opts: {
   });
 
   const addr = server.address() as AddressInfo;
-  const wss = new WebSocketServer({ server, path: '/ws' });
+  const wss = new WebSocketServer({
+    server,
+    path: '/ws',
+    maxPayload: 64 * 1024,
+    verifyClient: (info, done) => {
+      if (!isLoopbackHostHeader(info.req.headers.host)) {
+        done(false, 403, 'Forbidden Host');
+        return;
+      }
+      if (!isAllowedOrigin(info.origin)) {
+        done(false, 403, 'Forbidden Origin');
+        return;
+      }
+      done(true);
+    },
+  });
   wss.on('error', () => {
     // Guard against transient socket errors crashing the host-bound process
   });
@@ -576,8 +790,12 @@ export async function startStudioHttpWsServer(opts: {
   const broadcastSnapshot = (snapshot: StudioSnapshot) => {
     const msg = JSON.stringify({ type: 'snapshot', snapshot });
     for (const client of wss.clients) {
-      if (client.readyState === WebSocket.OPEN) {
-        client.send(msg);
+      if (client.readyState === WebSocket.OPEN && client.bufferedAmount <= 4 * 1024 * 1024) {
+        try {
+          client.send(msg);
+        } catch {
+          // ignore failing socket
+        }
       }
     }
     for (const sse of sseClients) {
@@ -589,10 +807,28 @@ export async function startStudioHttpWsServer(opts: {
     }
   };
 
+  const sseHeartbeat = setInterval(() => {
+    for (const sse of sseClients) {
+      try {
+        sse.write(': ping\n\n');
+      } catch {
+        sseClients.delete(sse);
+      }
+    }
+  }, 25_000);
+  sseHeartbeat.unref?.();
+
   const unsubscribe = engine.subscribe(broadcastSnapshot);
 
   wss.on('connection', (ws) => {
-    ws.send(JSON.stringify({ type: 'snapshot', snapshot: engine.getSnapshot() }));
+    ws.on('error', () => {
+      // Prevent unhandled socket error from crashing server
+    });
+    try {
+      ws.send(JSON.stringify({ type: 'snapshot', snapshot: engine.getSnapshot() }));
+    } catch {
+      // ignore closed socket
+    }
     ws.on('message', (raw) => {
       try {
         const msg = JSON.parse(raw.toString()) as { type?: string };
@@ -611,11 +847,20 @@ export async function startStudioHttpWsServer(opts: {
     port: addr.port,
     host: opts.host,
     close: async () => {
+      clearInterval(sseHeartbeat);
       unsubscribe();
-      for (const sse of sseClients) sse.end();
+      for (const sse of sseClients) {
+        try {
+          sse.end();
+        } catch {
+          // ignore
+        }
+      }
       sseClients.clear();
       for (const client of wss.clients) client.terminate();
       await new Promise<void>((resolve) => wss.close(() => resolve()));
+      server.closeIdleConnections?.();
+      server.closeAllConnections?.();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     },
   };

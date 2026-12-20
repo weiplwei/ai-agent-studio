@@ -1,6 +1,6 @@
 import { ENTERTAINMENT_DISCLAIMER, type AchievementRecord, type CrossPetCharacterId } from '@studio/shared';
+import { resolveApiBase, resolveLoopbackFallbackOrigin } from './api-base.js';
 import {
-  resolveCrossPetBaseUrl,
   resolveSafePoseForCharacter,
   type CrossPetPose,
 } from './crosspet-sprites.js';
@@ -315,9 +315,9 @@ export function defaultLoungeStats(): LoungeAnticStats {
   };
 }
 
-export function loadLoungeStats(): LoungeAnticStats {
+export function loadLoungeStats(isDemo = false): LoungeAnticStats {
   const base = defaultLoungeStats();
-  if (typeof window === 'undefined') return base;
+  if (isDemo || typeof window === 'undefined') return base;
   try {
     const raw = window.localStorage.getItem(LOUNGE_STATS_STORAGE_KEY);
     if (!raw) return base;
@@ -346,14 +346,17 @@ export function saveLoungeStats(stats: LoungeAnticStats): void {
 export function recordLoungeStat(
   kind: 'catch' | LoungeActionKind,
   prev?: LoungeAnticStats,
+  isDemo = false,
 ): LoungeAnticStats {
-  const next = { ...(prev ?? loadLoungeStats()) };
+  const next = { ...(prev ?? loadLoungeStats(isDemo)) };
   if (kind === 'catch') next.caughtCount += 1;
   else if (kind === 'bonk') next.bonkCount += 1;
   else if (kind === 'whip') next.whipCount += 1;
   else if (kind === 'coax') next.coaxCount += 1;
   else if (kind === 'rally') next.rallyCount += 1;
-  saveLoungeStats(next);
+  if (!isDemo) {
+    saveLoungeStats(next);
+  }
   return next;
 }
 
@@ -427,9 +430,10 @@ export async function resolveLoungeStickerMedia(
   if (query.supervisor) params.set('supervisor', query.supervisor);
   if (query.slackingKind) params.set('slackingKind', query.slackingKind);
 
-  const base = resolveCrossPetBaseUrl();
+  const base = resolveApiBase();
+  const fallbackOrigin = resolveLoopbackFallbackOrigin();
   const tryUrls = base === ''
-    ? [`/api/lounge-stickers/match?${params.toString()}`, `http://127.0.0.1:4318/api/lounge-stickers/match?${params.toString()}`]
+    ? [`/api/lounge-stickers/match?${params.toString()}`, `${fallbackOrigin}/api/lounge-stickers/match?${params.toString()}`]
     : [`${base}/api/lounge-stickers/match?${params.toString()}`];
 
   for (const url of tryUrls) {
@@ -441,7 +445,7 @@ export async function resolveLoungeStickerMedia(
         matched?: { name: string; isAnimated: boolean; url: string } | null;
       };
       if (data.matched?.url) {
-        const prefix = url.startsWith('http://127.0.0.1:4318') ? 'http://127.0.0.1:4318' : base;
+        const prefix = url.startsWith(fallbackOrigin) ? fallbackOrigin : base;
         return {
           mediaUrl: `${prefix}${data.matched.url}`,
           fileName: data.matched.name,

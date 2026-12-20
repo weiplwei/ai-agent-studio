@@ -384,5 +384,6 @@ export interface StudioEvent {
   tokenUsage?: Partial<TokenUsage>;
   deliverableSummary?: string | null;
   isRunning?: boolean;
+  isHistoricalReplay?: boolean;
   stepIndex?: number;
 }
