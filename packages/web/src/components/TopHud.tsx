@@ -15,6 +15,7 @@ interface TopHudProps {
   onSwitchProject: (projectId: string | null) => void;
   onToggleMode: (mode: 'live' | 'demo') => void;
   onUpdateSettings: (patch: Partial<StudioSettings>) => void;
+  onOpenAttention?: () => void;
 }
 
 const WEATHER_CHIP: Record<WeatherMode, string> = {
@@ -38,6 +39,7 @@ export const TopHud: React.FC<TopHudProps> = ({
   onSwitchProject,
   onToggleMode,
   onUpdateSettings,
+  onOpenAttention,
 }) => {
   const { settings, metrics, projects, activeProjectId, isDemo } = snapshot;
   const visibleProjects = projects.filter((p) => !p.archived);
@@ -96,9 +98,15 @@ export const TopHud: React.FC<TopHudProps> = ({
           活跃员工 {metrics.activeAgentsCount}
         </span>
         {metrics.attentionRequiredCount > 0 && (
-          <span className="status-badge amber">
+          <button
+            type="button"
+            className="status-badge amber"
+            style={{ cursor: 'pointer', border: 'none' }}
+            onClick={onOpenAttention}
+            title="点击查看待授权提醒或异常日志"
+          >
             ⚠ 待处理 {metrics.attentionRequiredCount}
-          </span>
+          </button>
         )}
       </div>
 

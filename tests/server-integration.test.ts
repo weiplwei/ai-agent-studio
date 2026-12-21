@@ -281,6 +281,111 @@ describe('HTTP + WebSocket Server Integration', () => {
     });
     expect(validTok.status).toBe(200);
 
+    // Cross-origin googleusercontent.com and other localhost ports must also supply valid token
+    const gucNoTok = await fetch(`${baseUrl}/api/state`, {
+      headers: { Origin: 'https://antigravity-sandbox.googleusercontent.com' },
+    });
+    expect(gucNoTok.status).toBe(403);
+    const gucWithTok = await fetch(`${baseUrl}/api/state`, {
+      headers: { Origin: 'https://antigravity-sandbox.googleusercontent.com', 'X-Sidecar-Token': 'sec-tok-123' },
+    });
+    expect(gucWithTok.status).toBe(200);
+
+    const otherPortNoTok = await fetch(`${baseUrl}/api/state`, {
+      headers: { Origin: 'http://localhost:9999' },
+    });
+    expect(otherPortNoTok.status).toBe(403);
+    const otherPortWithTok = await fetch(`${baseUrl}/api/state`, {
+      headers: { Origin: 'http://localhost:9999', 'X-Sidecar-Token': 'sec-tok-123' },
+    });
+    expect(otherPortWithTok.status).toBe(200);
+
+    // HTML entry must NOT emit Access-Control-Allow-Origin (never leak boot token cross-origin)
+    const rootCross = await fetch(`${baseUrl}/`, {
+      headers: { Origin: 'https://antigravity-sandbox.googleusercontent.com' },
+    });
+    expect(rootCross.headers.get('access-control-allow-origin')).toBeNull();
+
+    // SSE /api/events rejects missing cross-origin token and accepts valid ?token=
+    const sseDenied = await fetch(`${baseUrl}/api/events`, {
+      headers: { Origin: 'https://antigravity-sandbox.googleusercontent.com' },
+    });
+    expect(sseDenied.status).toBe(403);
+    const sseCtrl = new AbortController();
+    const sseOk = await fetch(`${baseUrl}/api/events?token=sec-tok-123`, {
+      headers: { Origin: 'https://antigravity-sandbox.googleusercontent.com' },
+      signal: sseCtrl.signal,
+    });
+    expect(sseOk.status).toBe(200);
+    sseCtrl.abort();
+
+    // Route enum validation -> 400 on invalid assignedDepartment or roster department
+    const badDeptTask = await fetch(`${baseUrl}/api/tasks`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Bad Dept', prompt: 'test', assignedDepartment: 'nonexistent_dept' }),
+    });
+    expect(badDeptTask.status).toBe(400);
+
+    const badDeptRoster = await fetch(`${baseUrl}/api/roster/emp-gm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ department: 'nonexistent_dept' }),
+    });
+    expect(badDeptRoster.status).toBe(400);
+
+    // /api/fun-stats validation, persistence, monotonic merge & Demo isolation
+    const badSouv = await fetch(`${baseUrl}/api/fun-stats`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ earnSouvenir: 'not_a_badge' }),
+    });
+    expect(badSouv.status).toBe(400);
+
+    const badAction = await fetch(`${baseUrl}/api/fun-stats`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ recordLounge: 'invalid_action' }),
+    });
+    expect(badAction.status).toBe(400);
+
+    const earnRes = await fetch(`${baseUrl}/api/fun-stats`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        earnSouvenir: 'dance',
+        recordLounge: 'coax',
+        merge: { souvenirs: ['pet'], lounge: { caughtCount: 2 } },
+      }),
+    });
+    expect(earnRes.status).toBe(200);
+    const earnJson = (await earnRes.json()) as {
+      ok: boolean;
+      funStats: { souvenirs: string[]; lounge: { caughtCount: number; coaxCount: number } };
+    };
+    expect(earnJson.ok).toBe(true);
+    expect(earnJson.funStats.souvenirs).toEqual(['pet', 'dance']);
+    expect(earnJson.funStats.lounge.caughtCount).toBe(2);
+    expect(earnJson.funStats.lounge.coaxCount).toBe(1);
+
+    // Demo mode must stay isolated from live fun-stats
+    await fetch(`${baseUrl}/api/mode`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'demo' }),
+    });
+    await fetch(`${baseUrl}/api/fun-stats`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ earnSouvenir: 'cheer', recordLounge: 'bonk' }),
+    });
+    const liveAfterDemo = (await (await fetch(`${baseUrl}/api/state?mode=live`)).json()) as {
+      funStats: { souvenirs: string[]; lounge: { bonkCount: number } };
+    };
+    expect(liveAfterDemo.funStats.souvenirs).not.toContain('cheer');
+    expect(liveAfterDemo.funStats.lounge.bonkCount).toBe(0);
+    booted.demoAdapter.stop();
+
     // Evil WS origin must be rejected during upgrade
     const wsRejected = await new Promise<boolean>((resolve) => {
       const badWs = new WebSocket(`ws://127.0.0.1:${booted.serverHandle.port}/ws`, {

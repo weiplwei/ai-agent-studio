@@ -1,6 +1,12 @@
 import crypto from 'node:crypto';
 import type { StudioEvent } from '@studio/shared';
-import { redactText, sanitizeRecord, unwrapArgValue } from '@studio/shared';
+import {
+  extractModifiedFilesFromToolArgs,
+  extractStepProgressFromToolArgs,
+  redactText,
+  sanitizeRecord,
+  unwrapArgValue,
+} from '@studio/shared';
 
 export interface AntigravityHookPayload {
   conversationId?: string;
@@ -41,9 +47,11 @@ export function normalizeHookPayload(rawPayload: unknown): StudioEvent | null {
       ? payload.invocationNum
       : undefined;
   const turnToken = invNum ?? stepIdx ?? now;
+  const includeTurn =
+    hookName === 'Stop' || hookName === 'PreInvocation' || hookName === 'PostInvocation';
   const uniqueHash = crypto
     .createHash('sha1')
-    .update(`${conversationId}:${hookName}:${stepIdx ?? ''}:${payload.toolCall?.id ?? ''}:${invNum ?? ''}:${hookName === 'Stop' ? turnToken : ''}`)
+    .update(`${conversationId}:${hookName}:${stepIdx ?? ''}:${payload.toolCall?.id ?? ''}:${invNum ?? ''}:${includeTurn ? turnToken : ''}`)
     .digest('hex')
     .slice(0, 12);
 
@@ -82,6 +90,9 @@ export function normalizeHookPayload(rawPayload: unknown): StudioEvent | null {
       const toolName = payload.toolCall?.name ?? 'unknown_tool';
       const argsSummary = summarizeHookArgs(payload.toolCall?.args);
       const isApproval = toolName.toLowerCase() === 'ask_question';
+      const rawToolArgs = (rawPayload as AntigravityHookPayload).toolCall?.args;
+      const modifiedFiles = extractModifiedFilesFromToolArgs(toolName, rawToolArgs);
+      const stepProgress = extractStepProgressFromToolArgs(toolName, payload.toolCall?.args);
       return {
         id: `hk-${uniqueHash}`,
         dedupeKey: `hk:${conversationId}:PreTool:${payload.toolCall?.id ?? stepIdx ?? now}`,
@@ -95,6 +106,8 @@ export function normalizeHookPayload(rawPayload: unknown): StudioEvent | null {
         toolName,
         toolCallId: payload.toolCall?.id ?? null,
         toolArgsSummary: argsSummary,
+        ...(modifiedFiles.length > 0 ? { modifiedFiles } : {}),
+        ...(stepProgress ? { stepProgress } : {}),
         waitingReason: isApproval ? argsSummary || '等待老板确认提问' : null,
         isRunning: true,
         stepIndex: stepIdx,

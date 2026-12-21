@@ -5,6 +5,8 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ConversationApiAdapter } from '../packages/server/src/adapters/conversation-api-adapter.js';
 import { inspectGitWorkspace } from '../packages/server/src/adapters/git-adapter.js';
+import { normalizeHookPayload } from '../packages/server/src/adapters/hook-adapter.js';
+import { loadConfig } from '../packages/server/src/config.js';
 import { loadLoungeStats, recordLoungeStat } from '../packages/web/src/studio/lounge-antics.js';
 import { earnSouvenir, loadSouvenirs } from '../packages/web/src/studio/souvenirs.js';
 
@@ -85,5 +87,64 @@ describe('Adapters, forward-event hook & opaque-origin sandbox guards', () => {
     // Demo mode must never touch live storage
     expect(loadLoungeStats(true).bonkCount).toBe(0);
     expect(recordLoungeStat('whip', undefined, true).whipCount).toBe(1);
+  });
+
+  it('PreToolUse hook extracts stepProgress and modifiedFiles, git-adapter includes staged diffs, and loadConfig coerces non-loopback host', async () => {
+    const stepEv = normalizeHookPayload({
+      conversationId: 'hk-conv-1',
+      hookEventName: 'PreToolUse',
+      stepIdx: 2,
+      toolCall: {
+        id: 'tc-steps',
+        name: 'update_steps',
+        args: {
+          steps: [
+            { title: 'Step A', status: 'done' },
+            { title: 'Step B', status: 'in_progress' },
+          ],
+        },
+      },
+    });
+    expect(stepEv?.stepProgress).toEqual({ completed: 1, total: 2, currentTitle: 'Step B' });
+
+    const editEv = normalizeHookPayload({
+      conversationId: 'hk-conv-1',
+      hookEventName: 'PreToolUse',
+      stepIdx: 3,
+      toolCall: {
+        id: 'tc-edit',
+        name: 'mcp_ink-q--agy-fast_fast_apply_edits',
+        args: {
+          edits: [
+            { path: 'src/first.ts', hunks: [{ target: 'x'.repeat(2200), replacement: 'ok' }] },
+            { path: 'src/second.ts', hunks: [{ target: 'a', replacement: 'b' }] },
+          ],
+        },
+      },
+    });
+    expect(editEv?.modifiedFiles).toEqual(['src/first.ts', 'src/second.ts']);
+
+    const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-git-staged-'));
+    tempDirs.push(repoDir);
+    spawnSync('git', ['init'], { cwd: repoDir, windowsHide: true });
+    fs.writeFileSync(path.join(repoDir, 'demo.txt'), 'staged content\n', 'utf8');
+    spawnSync('git', ['add', 'demo.txt'], { cwd: repoDir, windowsHide: true });
+    const gitRes = await inspectGitWorkspace(repoDir);
+    expect(gitRes.available).toBe(true);
+    expect(gitRes.diffPreview).toContain('staged content');
+    expect(gitRes.diffPreview).toContain('Staged');
+
+    const prevHost = process.env.STUDIO_HOST;
+    const prevAllow = process.env.STUDIO_ALLOW_NON_LOOPBACK;
+    try {
+      process.env.STUDIO_HOST = '0.0.0.0';
+      delete process.env.STUDIO_ALLOW_NON_LOOPBACK;
+      expect(loadConfig().host).toBe('127.0.0.1');
+    } finally {
+      if (prevHost === undefined) delete process.env.STUDIO_HOST;
+      else process.env.STUDIO_HOST = prevHost;
+      if (prevAllow === undefined) delete process.env.STUDIO_ALLOW_NON_LOOPBACK;
+      else process.env.STUDIO_ALLOW_NON_LOOPBACK = prevAllow;
+    }
   });
 });

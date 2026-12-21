@@ -5,11 +5,18 @@ import type {
   ModelRoutingPolicy,
   ProjectRecord,
   RosterEmployee,
+  StudioFunStats,
   StudioSettings,
   StudioTask,
   TimelineEntry,
 } from '@studio/shared';
-import { createDefaultRoster, redactText, sanitizeRecord } from '@studio/shared';
+import {
+  createDefaultFunStats,
+  createDefaultRoster,
+  mergeFunStats,
+  redactText,
+  sanitizeRecord,
+} from '@studio/shared';
 
 export interface PersistedStudioData {
   projects: ProjectRecord[];
@@ -19,6 +26,7 @@ export interface PersistedStudioData {
   settings: StudioSettings;
   modelRouting: ModelRoutingPolicy;
   timeline: TimelineEntry[];
+  funStats: StudioFunStats;
 }
 
 const HISTORY_COMPACT_MAX_BYTES = 2 * 1024 * 1024;
@@ -35,7 +43,7 @@ export class JsonStore {
 
   private renameAtomicWithRetry(tmp: string, target: string): void {
     let lastErr: unknown = null;
-    for (let attempt = 0; attempt < 3; attempt += 1) {
+    for (let attempt = 0; attempt < 4; attempt += 1) {
       try {
         fs.renameSync(tmp, target);
         return;
@@ -44,6 +52,14 @@ export class JsonStore {
         const code = (err as NodeJS.ErrnoException)?.code;
         if (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES') {
           break;
+        }
+        if (attempt < 3) {
+          const delayMs = 20 * (attempt + 1);
+          try {
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delayMs);
+          } catch {
+            // ignore if SharedArrayBuffer is unavailable
+          }
         }
       }
     }
@@ -145,6 +161,8 @@ export class JsonStore {
     };
     const timeline = this.readHistory(400);
     this.compactHistoryIfNeeded();
+    const funStatsRaw = this.readJson<unknown>('fun-stats.json', {});
+    const funStats = mergeFunStats(createDefaultFunStats(), funStatsRaw);
 
     const defaultById = new Map(createDefaultRoster().map((d) => [d.id, d]));
     const legacyNames = new Set([
@@ -183,14 +201,21 @@ export class JsonStore {
       };
     });
 
+    const liveProjects = projectsState.projects.filter((p) => !p.isDemo);
+    const validActiveProjectId =
+      projectsState.activeProjectId && liveProjects.some((p) => p.id === projectsState.activeProjectId)
+        ? projectsState.activeProjectId
+        : (liveProjects.find((p) => !p.archived)?.id ?? null);
+
     return {
-      projects: projectsState.projects.filter((p) => !p.isDemo),
-      activeProjectId: projectsState.activeProjectId,
+      projects: liveProjects,
+      activeProjectId: validActiveProjectId,
       roster: cleanRoster.length > 0 ? cleanRoster : createDefaultRoster(),
       tasks,
       settings,
       modelRouting,
       timeline: timeline.filter((t) => !t.isDemo),
+      funStats,
     };
   }
 
@@ -215,6 +240,10 @@ export class JsonStore {
 
   saveModelRouting(routing: ModelRoutingPolicy): void {
     this.writeJsonAtomic('model-routing.json', routing);
+  }
+
+  saveFunStats(funStats: StudioFunStats): void {
+    this.writeJsonAtomic('fun-stats.json', mergeFunStats(createDefaultFunStats(), funStats));
   }
 
   appendHistory(entry: TimelineEntry): void {

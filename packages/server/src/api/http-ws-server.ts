@@ -5,7 +5,18 @@ import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { WebSocketServer, WebSocket } from 'ws';
-import { redactText, type StudioSnapshot, type StudioTaskStatus, type TaskPriority } from '@studio/shared';
+import {
+  VALID_DEPARTMENT_IDS,
+  VALID_LOUNGE_STAT_KINDS,
+  VALID_SOUVENIR_IDS,
+  redactText,
+  type DepartmentId,
+  type LoungeStatKind,
+  type StudioSnapshot,
+  type StudioSouvenirId,
+  type StudioTaskStatus,
+  type TaskPriority,
+} from '@studio/shared';
 import type { StudioEventBus } from '../core/event-bus.js';
 import type { StudioEngine } from '../core/studio-engine.js';
 import type { ConversationApiAdapter } from '../adapters/conversation-api-adapter.js';
@@ -145,12 +156,29 @@ function loadSidecarPreloadJs(): string {
 }
 
 const ALLOWED_CORS_ORIGIN_RE = /^(?:plugin:\/\/[a-z0-9._-]+|vscode-webview:\/\/[a-z0-9._-]+|vscode-file:\/\/[a-z0-9._-]*|https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?|https:\/\/[a-z0-9.-]+\.googleusercontent\.com)$/i;
-const HOSTED_FRAME_ORIGIN_RE = /^(?:plugin:\/\/|vscode-webview:\/\/|vscode-file:\/\/)/i;
 const LOOPBACK_HOST_HEADER_RE = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/i;
 
 function isLoopbackHostHeader(hostHeader: string | undefined): boolean {
   if (!hostHeader || !hostHeader.trim()) return true;
   return LOOPBACK_HOST_HEADER_RE.test(hostHeader.trim());
+}
+
+function isSameServerOrigin(origin: string, port: number): boolean {
+  const lower = origin.trim().toLowerCase();
+  return (
+    lower === `http://127.0.0.1:${port}` ||
+    lower === `http://localhost:${port}` ||
+    lower === `http://[::1]:${port}`
+  );
+}
+
+function isCorsEnabledPath(pathname: string): boolean {
+  return (
+    pathname.startsWith('/api/') ||
+    pathname === '/healthz' ||
+    pathname.startsWith('/sprites/') ||
+    pathname.startsWith('/studio-bg/')
+  );
 }
 
 function isAllowedOrigin(originHeader: string | undefined): boolean {
@@ -196,11 +224,37 @@ const VALID_TASK_STATUSES = new Set<StudioTaskStatus>([
   'cancelled',
 ]);
 
+const htmlEntryCache = new Map<string, { mtimeMs: number; content: string }>();
+
+function readCachedHtml(htmlPath: string): string {
+  let mtimeMs = -1;
+  try {
+    mtimeMs = fs.statSync(htmlPath).mtimeMs;
+  } catch {
+    // ignore stat failure; readFileSync will surface error
+  }
+  const cached = htmlEntryCache.get(htmlPath);
+  if (cached && cached.mtimeMs === mtimeMs && mtimeMs !== -1) {
+    return cached.content;
+  }
+  const content = fs
+    .readFileSync(htmlPath, 'utf8')
+    .replace(/\s+crossorigin(?:=(?:"[^"]*"|'[^']*'))?/gi, '');
+  if (mtimeMs !== -1) {
+    if (htmlEntryCache.size >= 8) {
+      const oldest = htmlEntryCache.keys().next().value;
+      if (oldest) htmlEntryCache.delete(oldest);
+    }
+    htmlEntryCache.set(htmlPath, { mtimeMs, content });
+  }
+  return content;
+}
+
 function renderHtmlEntry(
   htmlPath: string,
   opts: { isSidecar: boolean; port: number; token: string },
 ): string {
-  const rawHtml = fs.readFileSync(htmlPath, 'utf8').replace(/\s+crossorigin(?:=(?:"[^"]*"|'[^']*'))?/gi, '');
+  const rawHtml = readCachedHtml(htmlPath);
   const bootPayload = JSON.stringify({
     isSidecar: opts.isSidecar,
     port: opts.port,
@@ -245,7 +299,6 @@ export async function startStudioHttpWsServer(opts: {
         return;
       }
 
-      const originAllowed = applyCorsHeaders(req, res);
       let url: URL;
       try {
         url = new URL(req.url ?? '/', `http://${req.headers.host ?? '127.0.0.1'}`);
@@ -255,6 +308,9 @@ export async function startStudioHttpWsServer(opts: {
       }
       const pathname = url.pathname;
       const method = (req.method ?? 'GET').toUpperCase();
+
+      const corsPath = isCorsEnabledPath(pathname);
+      const originAllowed = corsPath ? applyCorsHeaders(req, res) : isAllowedOrigin(req.headers.origin);
 
       if (!originAllowed && (pathname.startsWith('/api/') || (method !== 'GET' && method !== 'HEAD'))) {
         sendJson(res, 403, { ok: false, error: 'Forbidden Origin' });
@@ -284,10 +340,15 @@ export async function startStudioHttpWsServer(opts: {
       }
 
       if (expectedToken && pathname.startsWith('/api/')) {
+        const actualPort = (server.address() as AddressInfo | null)?.port ?? opts.port;
         const providedHeader = req.headers['x-sidecar-token'];
-        const provided = typeof providedHeader === 'string' ? providedHeader.trim() : '';
+        const headerToken = typeof providedHeader === 'string' ? providedHeader.trim() : '';
+        const allowQueryToken = pathname === '/api/events' || pathname === '/api/lounge-stickers/file';
+        const provided =
+          headerToken || (allowQueryToken ? (url.searchParams.get('token') ?? '').trim() : '');
         const originStr = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
-        const requiresToken = provided.length > 0 || HOSTED_FRAME_ORIGIN_RE.test(originStr);
+        const isCrossOrigin = originStr.length > 0 && !isSameServerOrigin(originStr, actualPort);
+        const requiresToken = provided.length > 0 || isCrossOrigin;
         if (requiresToken && !safeTokenEquals(provided, expectedToken)) {
           sendJson(res, 403, { ok: false, error: 'Invalid or missing X-Sidecar-Token' });
           return;
@@ -439,6 +500,14 @@ export async function startStudioHttpWsServer(opts: {
           body.complexity === 'simple' || body.complexity === 'medium' || body.complexity === 'complex'
             ? body.complexity
             : undefined;
+        if (
+          body.assignedDepartment !== undefined &&
+          (typeof body.assignedDepartment !== 'string' ||
+            !VALID_DEPARTMENT_IDS.has(body.assignedDepartment as DepartmentId))
+        ) {
+          sendJson(res, 400, { ok: false, error: 'Invalid assignedDepartment' });
+          return;
+        }
         const task = engine.createTask({
           projectId: typeof body.projectId === 'string' ? body.projectId : undefined,
           title,
@@ -447,7 +516,10 @@ export async function startStudioHttpWsServer(opts: {
           complexity,
           highRisk: typeof body.highRisk === 'boolean' ? body.highRisk : undefined,
           dependencies: deps,
-          assignedDepartment: typeof body.assignedDepartment === 'string' ? body.assignedDepartment : undefined,
+          assignedDepartment:
+            typeof body.assignedDepartment === 'string'
+              ? (body.assignedDepartment as DepartmentId)
+              : undefined,
         });
         sendJson(res, 201, { ok: true, task });
         return;
@@ -552,12 +624,29 @@ export async function startStudioHttpWsServer(opts: {
       const rosterMatch = pathname.match(/^\/api\/roster\/([^/]+)$/);
       if (rosterMatch && (method === 'PATCH' || method === 'POST')) {
         const rosterId = decodeRouteParam(rosterMatch[1]);
-        const body = (await readJsonBody(req)) as Parameters<StudioEngine['customizeRosterEmployee']>[1];
+        const body = (await readJsonBody(req)) as Record<string, unknown>;
         if (!body || typeof body !== 'object' || Array.isArray(body)) {
           sendJson(res, 400, { ok: false, error: 'Invalid roster patch payload' });
           return;
         }
-        const emp = engine.customizeRosterEmployee(rosterId, body);
+        if (
+          body.department !== undefined &&
+          (typeof body.department !== 'string' || !VALID_DEPARTMENT_IDS.has(body.department as DepartmentId))
+        ) {
+          sendJson(res, 400, { ok: false, error: 'Invalid department' });
+          return;
+        }
+        if (
+          body.appearance !== undefined &&
+          (!body.appearance || typeof body.appearance !== 'object' || Array.isArray(body.appearance))
+        ) {
+          sendJson(res, 400, { ok: false, error: 'Invalid appearance payload' });
+          return;
+        }
+        const emp = engine.customizeRosterEmployee(
+          rosterId,
+          body as Parameters<StudioEngine['customizeRosterEmployee']>[1],
+        );
         if (!emp) {
           sendJson(res, 404, { ok: false, error: '员工不存在' });
           return;
@@ -586,6 +675,44 @@ export async function startStudioHttpWsServer(opts: {
         }
         const policy = engine.updateModelRouting(body);
         sendJson(res, 200, { ok: true, modelRouting: policy });
+        return;
+      }
+
+      if (pathname === '/api/fun-stats' && (method === 'POST' || method === 'PATCH')) {
+        const body = (await readJsonBody(req)) as Record<string, unknown>;
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+          sendJson(res, 400, { ok: false, error: 'Invalid fun-stats payload' });
+          return;
+        }
+        let earnSouvenir: StudioSouvenirId | undefined;
+        if (body.earnSouvenir !== undefined) {
+          if (typeof body.earnSouvenir !== 'string' || !VALID_SOUVENIR_IDS.has(body.earnSouvenir as StudioSouvenirId)) {
+            sendJson(res, 400, { ok: false, error: 'Invalid souvenir id' });
+            return;
+          }
+          earnSouvenir = body.earnSouvenir as StudioSouvenirId;
+        }
+        let recordLounge: LoungeStatKind | undefined;
+        if (body.recordLounge !== undefined) {
+          if (typeof body.recordLounge !== 'string' || !VALID_LOUNGE_STAT_KINDS.has(body.recordLounge as LoungeStatKind)) {
+            sendJson(res, 400, { ok: false, error: 'Invalid lounge stat kind' });
+            return;
+          }
+          recordLounge = body.recordLounge as LoungeStatKind;
+        }
+        if (
+          body.merge !== undefined &&
+          (!body.merge || typeof body.merge !== 'object' || Array.isArray(body.merge))
+        ) {
+          sendJson(res, 400, { ok: false, error: 'Invalid merge payload' });
+          return;
+        }
+        const funStats = engine.updateFunStats({
+          earnSouvenir,
+          recordLounge,
+          merge: body.merge,
+        });
+        sendJson(res, 200, { ok: true, funStats, snapshot: engine.getSnapshot() });
         return;
       }
 
@@ -780,12 +907,29 @@ export async function startStudioHttpWsServer(opts: {
         done(false, 403, 'Forbidden Origin');
         return;
       }
+      if (expectedToken && info.origin && !isSameServerOrigin(info.origin, addr.port)) {
+        const headerVal = info.req.headers['x-sidecar-token'];
+        let provided = typeof headerVal === 'string' ? headerVal.trim() : '';
+        if (!provided && info.req.url) {
+          try {
+            const wsUrl = new URL(info.req.url, `http://127.0.0.1:${addr.port}`);
+            provided = (wsUrl.searchParams.get('token') ?? '').trim();
+          } catch {
+            // ignore malformed ws url
+          }
+        }
+        if (!safeTokenEquals(provided, expectedToken)) {
+          done(false, 403, 'Invalid or missing X-Sidecar-Token');
+          return;
+        }
+      }
       done(true);
     },
   });
   wss.on('error', () => {
     // Guard against transient socket errors crashing the host-bound process
   });
+  const wsAlive = new WeakMap<WebSocket, boolean>();
 
   const broadcastSnapshot = (snapshot: StudioSnapshot) => {
     const msg = JSON.stringify({ type: 'snapshot', snapshot });
@@ -818,9 +962,37 @@ export async function startStudioHttpWsServer(opts: {
   }, 25_000);
   sseHeartbeat.unref?.();
 
+  const wsHeartbeat = setInterval(() => {
+    for (const client of wss.clients) {
+      if (wsAlive.get(client) === false) {
+        try {
+          client.terminate();
+        } catch {
+          // ignore
+        }
+        continue;
+      }
+      wsAlive.set(client, false);
+      try {
+        client.ping();
+      } catch {
+        try {
+          client.terminate();
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }, 30_000);
+  wsHeartbeat.unref?.();
+
   const unsubscribe = engine.subscribe(broadcastSnapshot);
 
   wss.on('connection', (ws) => {
+    wsAlive.set(ws, true);
+    ws.on('pong', () => {
+      wsAlive.set(ws, true);
+    });
     ws.on('error', () => {
       // Prevent unhandled socket error from crashing server
     });
@@ -848,6 +1020,7 @@ export async function startStudioHttpWsServer(opts: {
     host: opts.host,
     close: async () => {
       clearInterval(sseHeartbeat);
+      clearInterval(wsHeartbeat);
       unsubscribe();
       for (const sse of sseClients) {
         try {

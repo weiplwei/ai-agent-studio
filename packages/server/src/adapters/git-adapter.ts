@@ -72,17 +72,40 @@ export async function inspectGitWorkspace(workspacePath: string | null): Promise
       };
     }
 
-    const [branchOut, statusOut, statOut, diffOut, logOut] = await Promise.all([
+    const diffOverflowMsg = (label: string) =>
+      `[${label} Diff 内容超过 256 KB，已截断显示；请在终端执行 git diff 查看完整内容]`;
+    const [branchOut, statusOut, statOut, diffOut, cachedStatOut, cachedDiffOut, logOut] = await Promise.all([
       runGit(['rev-parse', '--abbrev-ref', 'HEAD']).catch(() => ''),
       runGit(['status', '--short']).catch(() => ''),
       runGit(['diff', '--stat', '--no-ext-diff']).catch(() => ''),
       runGit(['diff', '--no-ext-diff', '--unified=2']).catch((err: NodeJS.ErrnoException) =>
-        err?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
-          ? '[Diff 内容超过 256 KB，已截断显示；请在终端执行 git diff 查看完整内容]'
-          : '',
+        err?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? diffOverflowMsg('工作区') : '',
+      ),
+      runGit(['diff', '--cached', '--stat', '--no-ext-diff']).catch(() => ''),
+      runGit(['diff', '--cached', '--no-ext-diff', '--unified=2']).catch((err: NodeJS.ErrnoException) =>
+        err?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? diffOverflowMsg('暂存区') : '',
       ),
       runGit(['log', '-n', '8', '--oneline']).catch(() => ''),
     ]);
+
+    const unstagedStat = statOut.trim();
+    const stagedStat = cachedStatOut.trim();
+    const unstagedDiff = diffOut.trim();
+    const stagedDiff = cachedDiffOut.trim();
+
+    const combinedStat =
+      stagedStat && unstagedStat
+        ? `[暂存区 Staged]\n${stagedStat}\n\n[工作区 Unstaged]\n${unstagedStat}`
+        : stagedStat
+          ? `[暂存区 Staged]\n${stagedStat}`
+          : unstagedStat;
+
+    const combinedDiff =
+      stagedDiff && unstagedDiff
+        ? `[暂存区 Staged]\n${stagedDiff}\n\n[工作区 Unstaged]\n${unstagedDiff}`
+        : stagedDiff
+          ? `[暂存区 Staged]\n${stagedDiff}`
+          : unstagedDiff;
 
     return {
       available: true,
@@ -92,8 +115,8 @@ export async function inspectGitWorkspace(workspacePath: string | null): Promise
         .map((s) => redactText(s, 180))
         .filter(Boolean)
         .slice(0, 50),
-      diffStat: redactText(statOut.trim(), 2000),
-      diffPreview: redactText(diffOut.trim(), 8000),
+      diffStat: redactText(combinedStat, 2000),
+      diffPreview: redactText(combinedDiff, 8000),
       recentCommits: logOut
         .split(/\r?\n/)
         .map((s) => redactText(s, 140))

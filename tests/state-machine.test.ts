@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { inferDepartmentFromContext, mapToolToWorkState, parseModelInfo } from '@studio/shared';
+import {
+  extractModifiedFilesFromToolArgs,
+  extractStepProgressFromToolArgs,
+  inferDepartmentFromContext,
+  mapToolToWorkState,
+  parseModelInfo,
+} from '@studio/shared';
 
 describe('state-machine & model parser', () => {
   it('maps real Antigravity tools accurately and falls back to processing on unknown tools', () => {
@@ -48,5 +54,35 @@ describe('state-machine & model parser', () => {
     expect(inferDepartmentFromContext({ roleHint: 'Guide Author' }).department).toBe('hq');
     expect(inferDepartmentFromContext({ roleHint: 'Docker Maintainer' }).department).toBe('devops');
     expect(inferDepartmentFromContext({ roleHint: 'UI Designer' }).department).toBe('design');
+  });
+
+  it('recognizes parenthesized model names, Helium, workflow tools, and shared arg extractors', () => {
+    expect(parseModelInfo('Gemini Neon (High)')).toEqual({
+      modelDisplay: 'Gemini 4 Neon',
+      reasoningTier: 'High',
+    });
+    expect(parseModelInfo('Gemini Helium (XHigh)')).toEqual({
+      modelDisplay: 'Gemini 4 Helium',
+      reasoningTier: 'Extra High',
+    });
+    expect(parseModelInfo('gemini-4-helium-high')).toEqual({
+      modelDisplay: 'Gemini 4 Helium',
+      reasoningTier: 'High',
+    });
+    expect(mapToolToWorkState('run_workflow')).toBe('planning');
+    expect(mapToolToWorkState('manage_subagents')).toBe('planning');
+    expect(mapToolToWorkState('schedule')).toBe('planning');
+    expect(mapToolToWorkState('manage_task')).toBe('running_command');
+    expect(mapToolToWorkState('manage_task', 'npm test')).toBe('testing');
+
+    expect(extractModifiedFilesFromToolArgs('edit_file', { Path: '"src/a.ts"' })).toEqual(['src/a.ts']);
+    expect(
+      extractStepProgressFromToolArgs('update_steps', {
+        steps: [
+          { title: 'One', status: 'done' },
+          { title: 'Two', status: 'in_progress' },
+        ],
+      }),
+    ).toEqual({ completed: 1, total: 2, currentTitle: 'Two' });
   });
 });

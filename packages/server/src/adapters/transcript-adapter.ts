@@ -2,7 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import type { StepChecklistProgress, StudioEvent } from '@studio/shared';
-import { isPrivateReasoningKey, redactText, sanitizeRecord, unwrapArgValue } from '@studio/shared';
+import {
+  extractModifiedFilesFromToolArgs,
+  extractStepProgressFromToolArgs,
+  isPrivateReasoningKey,
+  redactText,
+  sanitizeRecord,
+  unwrapArgValue,
+} from '@studio/shared';
 import type { StudioEventBus } from '../core/event-bus.js';
 
 interface RawTranscriptLine {
@@ -57,8 +64,10 @@ export class TranscriptAdapter {
   private readonly bus: StudioEventBus;
   private readonly recentLimit: number;
   private readonly pollIntervalMs: number;
+  private readonly fullScanIntervalMs: number;
   private readonly staleWindowMs: number;
   private readonly watched = new Map<string, WatchedFileState>();
+  private lastFullScanMs = 0;
   private dirWatcher: fs.FSWatcher | null = null;
   private watchDebounceTimer: NodeJS.Timeout | null = null;
   private pollTimer: NodeJS.Timeout | null = null;
@@ -68,12 +77,14 @@ export class TranscriptAdapter {
     bus: StudioEventBus;
     recentLimit?: number;
     pollIntervalMs?: number;
+    fullScanIntervalMs?: number;
     staleWindowMs?: number;
   }) {
     this.brainDir = opts.brainDir;
     this.bus = opts.bus;
     this.recentLimit = opts.recentLimit ?? 40;
     this.pollIntervalMs = opts.pollIntervalMs ?? 1500;
+    this.fullScanIntervalMs = opts.fullScanIntervalMs ?? 15_000;
     this.staleWindowMs = opts.staleWindowMs ?? 20000;
   }
 
@@ -122,9 +133,19 @@ export class TranscriptAdapter {
     }
     this.pollTimer = setInterval(() => {
       this.attachDirWatcherIfPossible();
-      this.scanRecentTranscripts();
+      this.pollWatchedTranscripts();
     }, this.pollIntervalMs);
     this.pollTimer.unref?.();
+  }
+
+  pollWatchedTranscripts(): void {
+    if (this.watched.size === 0 || Date.now() - this.lastFullScanMs >= this.fullScanIntervalMs) {
+      this.scanRecentTranscripts();
+      return;
+    }
+    for (const state of this.watched.values()) {
+      this.readIncrement(state);
+    }
   }
 
   stop(): void {
@@ -148,6 +169,7 @@ export class TranscriptAdapter {
 
   scanRecentTranscripts(): void {
     if (!fs.existsSync(this.brainDir)) return;
+    this.lastFullScanMs = Date.now();
     let entries: string[];
     try {
       entries = fs.readdirSync(this.brainDir);
@@ -535,7 +557,9 @@ export class TranscriptAdapter {
   }
 
   private extractWorkspacePathHint(content: string): string | null {
-    const match = content.match(/(?:Active Workspaces|Command Working Directory)[\s\S]{0,120}?([A-Za-z]:\\[^\r\n<>"']+|\/[^\r\n<>"']+)/i);
+    const match = content.match(
+      /(?:Active Workspaces|Command Working Directory)[\s\S]{0,120}?(?:^|[\s:\-])([A-Za-z]:\\[^\r\n<>"']+|\/(?:Users|home|workspace|workspaces|root|var|tmp|opt|mnt|srv|Volumes|app|code|projects|repos|private)[^\r\n<>"']*)/im,
+    );
     return match ? match[1].trim() : null;
   }
 
@@ -557,52 +581,11 @@ export class TranscriptAdapter {
   }
 
   private extractModifiedFiles(toolName: string, args: Record<string, unknown>): string[] {
-    const lower = toolName.toLowerCase();
-    if (lower === 'write_file' || lower === 'edit_file') {
-      const p = unwrapArgValue(args.Path);
-      return p ? [p] : [];
-    }
-    if (lower.includes('apply_edits')) {
-      let parsedEdits: unknown = args.edits;
-      if (typeof parsedEdits === 'string') {
-        const rawEditsStr = parsedEdits;
-        try {
-          parsedEdits = JSON.parse(rawEditsStr);
-        } catch {
-          const matches = [...rawEditsStr.matchAll(/"path"\s*:\s*"([^"]+)"/g)].map((m) => redactText(m[1], 240));
-          return matches.slice(0, 10);
-        }
-      }
-      if (Array.isArray(parsedEdits)) {
-        return parsedEdits
-          .map((item) =>
-            item && typeof item === 'object' && typeof (item as { path?: unknown }).path === 'string'
-              ? redactText((item as { path: string }).path, 240)
-              : '',
-          )
-          .filter(Boolean)
-          .slice(0, 10);
-      }
-    }
-    return [];
+    return extractModifiedFilesFromToolArgs(toolName, args);
   }
 
   private extractStepProgress(toolName: string, args: Record<string, unknown>): StepChecklistProgress | null {
-    if (toolName !== 'update_steps' || !args.steps) return null;
-    try {
-      const raw = typeof args.steps === 'string' ? JSON.parse(args.steps) : args.steps;
-      if (!Array.isArray(raw)) return null;
-      const total = raw.length;
-      const completed = raw.filter((s: { status?: string }) => s?.status === 'done').length;
-      const active = raw.find((s: { status?: string; title?: string }) => s?.status === 'in_progress');
-      return {
-        completed,
-        total,
-        currentTitle: active?.title ? redactText(String(active.title), 80) : undefined,
-      };
-    } catch {
-      return null;
-    }
+    return extractStepProgressFromToolArgs(toolName, args);
   }
 
   private emitEvent(event: StudioEvent): void {

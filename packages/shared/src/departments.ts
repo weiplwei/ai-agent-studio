@@ -1,4 +1,14 @@
-import type { DepartmentId, JobRole, RosterEmployee } from './types.js';
+import type {
+  AvatarAppearance,
+  CrossPetCharacterId,
+  DepartmentId,
+  JobRole,
+  LoungeFunStats,
+  LoungeStatKind,
+  RosterEmployee,
+  StudioFunStats,
+  StudioSouvenirId,
+} from './types.js';
 
 export interface DepartmentMeta {
   id: DepartmentId;
@@ -122,6 +132,182 @@ export const DEPARTMENTS: Record<DepartmentId, DepartmentMeta> = {
 };
 
 export const DEPARTMENT_LIST: DepartmentMeta[] = Object.values(DEPARTMENTS);
+
+export const VALID_DEPARTMENT_IDS: ReadonlySet<DepartmentId> = new Set(
+  Object.keys(DEPARTMENTS) as DepartmentId[],
+);
+
+export const VALID_CROSSPET_IDS: ReadonlySet<CrossPetCharacterId> = new Set<CrossPetCharacterId>([
+  'gemini',
+  'gemini-magician',
+  'claude',
+  'claude-saint',
+  'deepseek',
+  'deepseek-hoodie',
+  'deepseek-knit',
+  'deepseek-pajamas',
+  'deepseek-winter',
+  'gpt',
+  'gpt-astra',
+  'gpt-onesie',
+  'kimi',
+  'grok',
+  'glm',
+  'doubao',
+  'qwen',
+  'minimax',
+]);
+
+export const VALID_HAIR_STYLES: ReadonlySet<AvatarAppearance['hairStyle']> = new Set([
+  'bob',
+  'spiky',
+  'bun',
+  'ponytail',
+  'parted',
+  'curly',
+]);
+
+export const VALID_ACCESSORIES: ReadonlySet<AvatarAppearance['accessory']> = new Set([
+  'suit_tie',
+  'glasses_blueprint',
+  'hoodie_headphones',
+  'tablet_book',
+  'magnifier',
+  'checklist',
+  'beret_brush',
+  'satchel_glasses',
+  'toolkit_visor',
+  'none',
+]);
+
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
+
+export function sanitizeAppearancePatch(raw: unknown): Partial<AvatarAppearance> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const src = raw as Record<string, unknown>;
+  const out: Partial<AvatarAppearance> = {};
+  if (typeof src.crosspetId === 'string' && VALID_CROSSPET_IDS.has(src.crosspetId as CrossPetCharacterId)) {
+    out.crosspetId = src.crosspetId as CrossPetCharacterId;
+  }
+  if (typeof src.hairStyle === 'string' && VALID_HAIR_STYLES.has(src.hairStyle as AvatarAppearance['hairStyle'])) {
+    out.hairStyle = src.hairStyle as AvatarAppearance['hairStyle'];
+  }
+  if (typeof src.accessory === 'string' && VALID_ACCESSORIES.has(src.accessory as AvatarAppearance['accessory'])) {
+    out.accessory = src.accessory as AvatarAppearance['accessory'];
+  }
+  if (typeof src.hairColor === 'string' && HEX_COLOR_RE.test(src.hairColor.trim())) {
+    out.hairColor = src.hairColor.trim();
+  }
+  if (typeof src.skinTone === 'string' && HEX_COLOR_RE.test(src.skinTone.trim())) {
+    out.skinTone = src.skinTone.trim();
+  }
+  if (typeof src.outfitColor === 'string' && HEX_COLOR_RE.test(src.outfitColor.trim())) {
+    out.outfitColor = src.outfitColor.trim();
+  }
+  if (typeof src.accentColor === 'string' && HEX_COLOR_RE.test(src.accentColor.trim())) {
+    out.accentColor = src.accentColor.trim();
+  }
+  return out;
+}
+
+const CANONICAL_SOUVENIR_IDS: StudioSouvenirId[] = [
+  'pet',
+  'move',
+  'dance',
+  'bonk',
+  'whip',
+  'coax',
+  'party',
+  'cheer',
+  'nap',
+  'rally',
+];
+
+export const VALID_SOUVENIR_IDS: ReadonlySet<StudioSouvenirId> = new Set(CANONICAL_SOUVENIR_IDS);
+
+export const VALID_LOUNGE_STAT_KINDS: ReadonlySet<LoungeStatKind> = new Set<LoungeStatKind>([
+  'catch',
+  'bonk',
+  'whip',
+  'coax',
+  'rally',
+]);
+
+const MAX_FUN_STAT_COUNT = 1_000_000;
+
+function toSafeCount(val: unknown): number {
+  const num = Number(val);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  return Math.min(MAX_FUN_STAT_COUNT, Math.floor(num));
+}
+
+export function createDefaultFunStats(): StudioFunStats {
+  return {
+    souvenirs: [],
+    lounge: {
+      caughtCount: 0,
+      bonkCount: 0,
+      whipCount: 0,
+      coaxCount: 0,
+      rallyCount: 0,
+    },
+  };
+}
+
+export function mergeFunStats(base: StudioFunStats, incoming: unknown): StudioFunStats {
+  const src =
+    incoming && typeof incoming === 'object' && !Array.isArray(incoming)
+      ? (incoming as { souvenirs?: unknown; lounge?: unknown })
+      : {};
+  const souvSet = new Set<StudioSouvenirId>(base.souvenirs.filter((id) => VALID_SOUVENIR_IDS.has(id)));
+  if (Array.isArray(src.souvenirs)) {
+    for (const rawId of src.souvenirs) {
+      if (typeof rawId === 'string' && VALID_SOUVENIR_IDS.has(rawId as StudioSouvenirId)) {
+        souvSet.add(rawId as StudioSouvenirId);
+      }
+    }
+  }
+  const incLounge =
+    src.lounge && typeof src.lounge === 'object' && !Array.isArray(src.lounge)
+      ? (src.lounge as Partial<LoungeFunStats>)
+      : {};
+  return {
+    souvenirs: CANONICAL_SOUVENIR_IDS.filter((id) => souvSet.has(id)),
+    lounge: {
+      caughtCount: Math.max(toSafeCount(base.lounge.caughtCount), toSafeCount(incLounge.caughtCount)),
+      bonkCount: Math.max(toSafeCount(base.lounge.bonkCount), toSafeCount(incLounge.bonkCount)),
+      whipCount: Math.max(toSafeCount(base.lounge.whipCount), toSafeCount(incLounge.whipCount)),
+      coaxCount: Math.max(toSafeCount(base.lounge.coaxCount), toSafeCount(incLounge.coaxCount)),
+      rallyCount: Math.max(toSafeCount(base.lounge.rallyCount), toSafeCount(incLounge.rallyCount)),
+    },
+  };
+}
+
+export function applyFunStatAction(
+  base: StudioFunStats,
+  action: { earnSouvenir?: StudioSouvenirId; recordLounge?: LoungeStatKind },
+): StudioFunStats {
+  const souvSet = new Set<StudioSouvenirId>(base.souvenirs.filter((id) => VALID_SOUVENIR_IDS.has(id)));
+  if (action.earnSouvenir && VALID_SOUVENIR_IDS.has(action.earnSouvenir)) {
+    souvSet.add(action.earnSouvenir);
+  }
+  const lounge: LoungeFunStats = {
+    caughtCount: toSafeCount(base.lounge.caughtCount),
+    bonkCount: toSafeCount(base.lounge.bonkCount),
+    whipCount: toSafeCount(base.lounge.whipCount),
+    coaxCount: toSafeCount(base.lounge.coaxCount),
+    rallyCount: toSafeCount(base.lounge.rallyCount),
+  };
+  if (action.recordLounge === 'catch') lounge.caughtCount = Math.min(MAX_FUN_STAT_COUNT, lounge.caughtCount + 1);
+  else if (action.recordLounge === 'bonk') lounge.bonkCount = Math.min(MAX_FUN_STAT_COUNT, lounge.bonkCount + 1);
+  else if (action.recordLounge === 'whip') lounge.whipCount = Math.min(MAX_FUN_STAT_COUNT, lounge.whipCount + 1);
+  else if (action.recordLounge === 'coax') lounge.coaxCount = Math.min(MAX_FUN_STAT_COUNT, lounge.coaxCount + 1);
+  else if (action.recordLounge === 'rally') lounge.rallyCount = Math.min(MAX_FUN_STAT_COUNT, lounge.rallyCount + 1);
+  return {
+    souvenirs: CANONICAL_SOUVENIR_IDS.filter((id) => souvSet.has(id)),
+    lounge,
+  };
+}
 
 export const ROLE_LABELS: Record<JobRole, string> = {
   general_manager: '总经理 / 总指挥',

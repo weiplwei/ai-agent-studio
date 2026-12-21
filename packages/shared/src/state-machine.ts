@@ -1,4 +1,5 @@
-import type { AgentWorkState, DepartmentId, JobRole, ReasoningTier } from './types.js';
+import type { AgentWorkState, DepartmentId, JobRole, ReasoningTier, StepChecklistProgress } from './types.js';
+import { redactText, unwrapArgValue } from './redactor.js';
 
 export const WORK_STATE_LABELS: Record<AgentWorkState, string> = {
   idle: '空闲中',
@@ -37,7 +38,11 @@ export function mapToolToWorkState(toolName?: string | null, argsSummary?: strin
     name === 'exit_plan_mode' ||
     name === 'update_focus' ||
     name === 'invoke_subagent' ||
-    name === 'swarm'
+    name === 'swarm' ||
+    name === 'run_workflow' ||
+    name === 'define_subagent' ||
+    name === 'manage_subagents' ||
+    name === 'schedule'
   ) {
     return 'planning';
   }
@@ -69,7 +74,7 @@ export function mapToolToWorkState(toolName?: string | null, argsSummary?: strin
   ) {
     return 'researching';
   }
-  if (name === 'run_command' || name.includes('run_checks')) {
+  if (name === 'run_command' || name.includes('run_checks') || name === 'manage_task') {
     if (argsSummary && TEST_COMMAND_PATTERN.test(argsSummary)) {
       return 'testing';
     }
@@ -155,20 +160,85 @@ export function parseModelInfo(modelRaw?: string | null): {
   const lower = modelRaw.toLowerCase();
 
   let reasoningTier: ReasoningTier = '未知';
-  if (lower.includes('xhigh') || lower.includes('extra')) reasoningTier = 'Extra High';
-  else if (lower.includes('-high') || lower.endsWith('high')) reasoningTier = 'High';
-  else if (lower.includes('medium')) reasoningTier = 'Medium';
-  else if (lower.includes('low') || lower.includes('lite')) reasoningTier = 'Low';
+  if (/(?:^|[\s(\-_])(?:xhigh|extra(?:[\s_-]?high)?)(?:$|[\s)\-_])/i.test(modelRaw)) {
+    reasoningTier = 'Extra High';
+  } else if (/(?:^|[\s(\-_])high(?:$|[\s)\-_])/i.test(modelRaw)) {
+    reasoningTier = 'High';
+  } else if (/(?:^|[\s(\-_])medium(?:$|[\s)\-_])/i.test(modelRaw)) {
+    reasoningTier = 'Medium';
+  } else if (/(?:^|[\s(\-_])(?:low|lite)(?:$|[\s)\-_])/i.test(modelRaw)) {
+    reasoningTier = 'Low';
+  }
 
   let modelDisplay = modelRaw;
-  if (lower.includes('gemini-4-neon')) modelDisplay = 'Gemini 4 Neon';
-  else if (lower.includes('gemini-4-carbon')) modelDisplay = 'Gemini 4 Carbon';
-  else if (lower.includes('gemini-4-hydrogen')) modelDisplay = 'Gemini 4 Hydrogen';
+  if (/\bgemini[\s_-]+(?:4[\s_-]+)?neon\b/i.test(modelRaw)) modelDisplay = 'Gemini 4 Neon';
+  else if (/\bgemini[\s_-]+(?:4[\s_-]+)?carbon\b/i.test(modelRaw)) modelDisplay = 'Gemini 4 Carbon';
+  else if (/\bgemini[\s_-]+(?:4[\s_-]+)?hydrogen\b/i.test(modelRaw)) modelDisplay = 'Gemini 4 Hydrogen';
+  else if (/\bgemini[\s_-]+(?:4[\s_-]+)?helium\b/i.test(modelRaw)) modelDisplay = 'Gemini 4 Helium';
   else if (lower.includes('orchestrator')) modelDisplay = 'Orchestrator';
-  else if (lower.includes('claude-sonnet')) modelDisplay = modelRaw.replace(/-high|-medium|-low/gi, '');
-  else if (lower === 'flash') modelDisplay = 'Flash (Tier Alias)';
+  else if (/claude[\s_-]+(?:sonnet|opus|haiku)/i.test(modelRaw)) {
+    modelDisplay = modelRaw
+      .replace(/(?:-(?:xhigh|high|medium|low)|\s*\((?:xhigh|high|medium|low)\))/gi, '')
+      .trim();
+  } else if (lower === 'flash') modelDisplay = 'Flash (Tier Alias)';
   else if (lower === 'flash_lite') modelDisplay = 'Flash Lite (Tier Alias)';
   else if (lower === 'pro') modelDisplay = 'Pro (Tier Alias)';
 
   return { modelDisplay, reasoningTier };
+}
+
+export function extractModifiedFilesFromToolArgs(
+  toolName: string,
+  args: Record<string, unknown> | undefined,
+): string[] {
+  if (!args || typeof args !== 'object') return [];
+  const lower = toolName.toLowerCase();
+  if (lower === 'write_file' || lower === 'edit_file') {
+    const p = unwrapArgValue(args.Path);
+    return p ? [p] : [];
+  }
+  if (lower.includes('apply_edits')) {
+    let parsedEdits: unknown = args.edits;
+    if (typeof parsedEdits === 'string') {
+      const rawEditsStr = parsedEdits;
+      try {
+        parsedEdits = JSON.parse(rawEditsStr);
+      } catch {
+        const matches = [...rawEditsStr.matchAll(/"path"\s*:\s*"([^"]+)"/g)].map((m) => redactText(m[1], 240));
+        return matches.slice(0, 10);
+      }
+    }
+    if (Array.isArray(parsedEdits)) {
+      return parsedEdits
+        .map((item) =>
+          item && typeof item === 'object' && typeof (item as { path?: unknown }).path === 'string'
+            ? redactText((item as { path: string }).path, 240)
+            : '',
+        )
+        .filter(Boolean)
+        .slice(0, 10);
+    }
+  }
+  return [];
+}
+
+export function extractStepProgressFromToolArgs(
+  toolName: string,
+  args: Record<string, unknown> | undefined,
+): StepChecklistProgress | null {
+  if (toolName !== 'update_steps' || !args || !args.steps) return null;
+  try {
+    const raw = typeof args.steps === 'string' ? JSON.parse(args.steps) : args.steps;
+    if (!Array.isArray(raw)) return null;
+    const total = raw.length;
+    const completed = raw.filter((s: { status?: string }) => s?.status === 'done').length;
+    const active = raw.find((s: { status?: string; title?: string }) => s?.status === 'in_progress');
+    return {
+      completed,
+      total,
+      currentTitle: active?.title ? redactText(String(active.title), 80) : undefined,
+    };
+  } catch {
+    return null;
+  }
 }

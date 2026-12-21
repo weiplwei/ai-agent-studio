@@ -45,6 +45,9 @@ export const ProjectMonitorDrawer: React.FC<ProjectMonitorDrawerProps> = ({
 }) => {
   const [tab, setTab] = useState<'overview' | 'timeline' | 'git' | 'projects'>('overview');
   const [gitInfo, setGitInfo] = useState<GitInspectResponse | null>(null);
+  const [gitRefreshSeq, setGitRefreshSeq] = useState(0);
+  const [timelineSeverity, setTimelineSeverity] = useState<'all' | 'error' | 'warning' | 'success'>('all');
+  const [timelineQuery, setTimelineQuery] = useState('');
   const [newName, setNewName] = useState('');
   const [newPath, setNewPath] = useState('');
   const [newDesc, setNewDesc] = useState('');
@@ -87,7 +90,7 @@ export const ProjectMonitorDrawer: React.FC<ProjectMonitorDrawerProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [tab, snapshot.activeProjectId, queryApi]);
+  }, [tab, snapshot.activeProjectId, queryApi, gitRefreshSeq]);
 
   const handleExportJson = async () => {
     try {
@@ -229,52 +232,115 @@ export const ProjectMonitorDrawer: React.FC<ProjectMonitorDrawerProps> = ({
             </>
           )}
 
-          {tab === 'timeline' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {snapshot.timeline.length === 0 ? (
-                <div className="cozy-card" style={{ fontSize: 12, color: 'var(--ink-muted)' }}>暂无事件记录</div>
-              ) : (
-                snapshot.timeline.map((ev) => (
-                  <div
-                    key={ev.id}
-                    className="cozy-card"
-                    style={{
-                      padding: '8px 12px',
-                      borderLeft: `4px solid ${
-                        ev.severity === 'error'
-                          ? '#E05252'
-                          : ev.severity === 'warning'
-                            ? '#E9A83B'
-                            : ev.severity === 'success'
-                              ? '#4EA885'
-                              : '#81B29A'
-                      }`,
-                    }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--ink-muted)' }}>
-                      <span>{ev.agentName}</span>
-                      <span>{new Date(ev.timestamp).toLocaleTimeString()}</span>
-                    </div>
-                    <div style={{ fontSize: 12, marginTop: 3 }}>{ev.summary}</div>
+          {tab === 'timeline' && (() => {
+            const errorCount = snapshot.timeline.filter((e) => e.severity === 'error').length;
+            const warningCount = snapshot.timeline.filter((e) => e.severity === 'warning').length;
+            const successCount = snapshot.timeline.filter((e) => e.severity === 'success').length;
+            const q = timelineQuery.trim().toLowerCase();
+            const filteredTimeline = snapshot.timeline.filter((ev) => {
+              if (timelineSeverity !== 'all' && ev.severity !== timelineSeverity) return false;
+              if (q && !ev.agentName.toLowerCase().includes(q) && !ev.summary.toLowerCase().includes(q)) {
+                return false;
+              }
+              return true;
+            });
+            return (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div className="cozy-card" style={{ padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    {([
+                      ['all', `全部 (${snapshot.timeline.length})`],
+                      ['error', `❌ 错误 (${errorCount})`],
+                      ['warning', `⚠ 警告 (${warningCount})`],
+                      ['success', `✅ 交付 (${successCount})`],
+                    ] as const).map(([key, label]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        className={`cozy-btn ${timelineSeverity === key ? 'primary' : ''}`}
+                        style={{ padding: '3px 8px', fontSize: 11 }}
+                        onClick={() => setTimelineSeverity(key)}
+                      >
+                        {label}
+                      </button>
+                    ))}
                   </div>
-                ))
-              )}
-            </div>
-          )}
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    <input
+                      className="cozy-input"
+                      style={{ flex: 1, fontSize: 12, padding: '5px 8px' }}
+                      placeholder="筛选员工、工具或事件关键词..."
+                      value={timelineQuery}
+                      onChange={(e) => setTimelineQuery(e.target.value)}
+                    />
+                    {timelineQuery && (
+                      <button
+                        type="button"
+                        className="cozy-btn"
+                        aria-label="清空筛选"
+                        style={{ padding: '4px 8px', fontSize: 11 }}
+                        onClick={() => setTimelineQuery('')}
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {snapshot.timeline.length === 0 ? (
+                  <div className="cozy-card" style={{ fontSize: 12, color: 'var(--ink-muted)' }}>暂无事件记录</div>
+                ) : filteredTimeline.length === 0 ? (
+                  <div className="cozy-card" style={{ fontSize: 12, color: 'var(--ink-muted)' }}>当前筛选条件下暂无匹配事件</div>
+                ) : (
+                  filteredTimeline.map((ev) => (
+                    <div
+                      key={ev.id}
+                      className="cozy-card"
+                      style={{
+                        padding: '8px 12px',
+                        borderLeft: `4px solid ${
+                          ev.severity === 'error'
+                            ? '#E05252'
+                            : ev.severity === 'warning'
+                              ? '#E9A83B'
+                              : ev.severity === 'success'
+                                ? '#4EA885'
+                                : '#81B29A'
+                        }`,
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--ink-muted)' }}>
+                        <span>{ev.agentName}</span>
+                        <span>{new Date(ev.timestamp).toLocaleTimeString()}</span>
+                      </div>
+                      <div style={{ fontSize: 12, marginTop: 3 }}>{ev.summary}</div>
+                    </div>
+                  ))
+                )}
+              </div>
+            );
+          })()}
 
           {tab === 'git' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {!gitInfo ? (
                 <div className="cozy-card" style={{ fontSize: 12 }}>正在检查 Git 工作区...</div>
               ) : !gitInfo.available ? (
-                <div className="cozy-card" style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-                  {gitInfo.reason || '当前项目未关联可检查的 Git 仓库'}
+                <div className="cozy-card" style={{ fontSize: 12, color: 'var(--ink-muted)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                  <span>{gitInfo.reason || '当前项目未关联可检查的 Git 仓库'}</span>
+                  <button type="button" className="cozy-btn" style={{ padding: '3px 8px', fontSize: 11 }} onClick={() => setGitRefreshSeq((n) => n + 1)}>
+                    🔄 刷新
+                  </button>
                 </div>
               ) : (
                 <>
                   <div className="cozy-card">
-                    <h4>分支：{gitInfo.branch}</h4>
-                    <div style={{ fontSize: 12 }}>变更文件数：{gitInfo.statusLines.length}</div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      <h4 style={{ margin: 0 }}>分支：{gitInfo.branch}</h4>
+                      <button type="button" className="cozy-btn" style={{ padding: '3px 8px', fontSize: 11 }} onClick={() => setGitRefreshSeq((n) => n + 1)}>
+                        🔄 刷新
+                      </button>
+                    </div>
+                    <div style={{ fontSize: 12, marginTop: 4 }}>变更文件数：{gitInfo.statusLines.length}</div>
                     {gitInfo.statusLines.length > 0 && (
                       <pre className="code-box" style={{ marginTop: 8 }}>{gitInfo.statusLines.join('\n')}</pre>
                     )}

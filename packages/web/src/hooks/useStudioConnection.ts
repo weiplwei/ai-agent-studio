@@ -77,7 +77,7 @@ export function useStudioConnection() {
     if (!isIframe || isNativeSidecar) return;
 
     let cancelled = false;
-    const app = new App({ name: 'AI Agent Studio', version: '1.0.7' }, {});
+    const app = new App({ name: 'AI Agent Studio', version: '1.0.8' }, {});
 
     app.ontoolresult = (result) => {
       const sc = result?.structuredContent as { snapshot?: StudioSnapshot } | undefined;
@@ -222,7 +222,11 @@ export function useStudioConnection() {
       }
       try {
         const apiBase = resolveApiBase();
-        const es = new EventSource(`${apiBase}/api/events`);
+        const bootToken = getBootGlobals().token?.trim() || '';
+        const sseUrl = bootToken
+          ? `${apiBase}/api/events?token=${encodeURIComponent(bootToken)}`
+          : `${apiBase}/api/events`;
+        const es = new EventSource(sseUrl);
         esRef.current = es;
         es.onopen = () => {
           if (!disposed) {

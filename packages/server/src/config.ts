@@ -65,6 +65,11 @@ function readJsonSafe<T>(filePath: string): Partial<T> | null {
   }
 }
 
+function isLoopbackBindHost(host: string): boolean {
+  const lower = host.trim().toLowerCase();
+  return lower === '127.0.0.1' || lower === 'localhost' || lower === '::1' || lower === '[::1]';
+}
+
 export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig {
   const rootDir = resolveRootDir();
   const studioJson = readJsonSafe<Record<string, unknown>>(path.join(rootDir, 'config', 'studio.default.json')) ?? {};
@@ -83,8 +88,17 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
 
   const uiDefaultsRaw = (studioJson.uiDefaults ?? {}) as Partial<ServerConfig['uiDefaults']>;
 
+  const rawHost = overrides.host ?? envHost ?? (typeof studioJson.host === 'string' ? studioJson.host : '127.0.0.1');
+  let host = rawHost;
+  if (!isLoopbackBindHost(rawHost) && process.env.STUDIO_ALLOW_NON_LOOPBACK !== '1') {
+    console.warn(
+      `[ai-agent-studio] Refusing non-loopback host "${rawHost}"; binding to 127.0.0.1 instead (set STUDIO_ALLOW_NON_LOOPBACK=1 to override).`,
+    );
+    host = '127.0.0.1';
+  }
+
   const cfg: ServerConfig = {
-    host: overrides.host ?? envHost ?? (typeof studioJson.host === 'string' ? studioJson.host : '127.0.0.1'),
+    host,
     port: overrides.port ?? (Number.isFinite(envPort) ? envPort! : typeof studioJson.port === 'number' ? studioJson.port : 4318),
     dataDir: overrides.dataDir ?? envDataDir ?? path.join(rootDir, 'data'),
     antigravityBrainDir: overrides.antigravityBrainDir ?? envBrainDir ?? configuredBrainDir,

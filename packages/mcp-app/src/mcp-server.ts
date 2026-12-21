@@ -41,19 +41,43 @@ const RESOURCE_UI_META = {
   },
 };
 
-const assetDataUrlCache = new Map<string, string>();
+const MAX_ASSET_CACHE_BYTES = 32 * 1024 * 1024;
+const MAX_ASSET_CACHE_ENTRIES = 120;
+const assetDataUrlCache = new Map<string, { dataUrl: string; byteSize: number; mtimeMs: number }>();
+let assetDataUrlCacheBytes = 0;
 
 function readAssetDataUrl(filePath: string, mimeType = 'image/webp'): string | null {
-  const cached = assetDataUrlCache.get(filePath);
-  if (cached) return cached;
   try {
+    const stat = fs.statSync(filePath);
+    const cached = assetDataUrlCache.get(filePath);
+    if (cached && cached.mtimeMs === stat.mtimeMs) {
+      // Refresh LRU position
+      assetDataUrlCache.delete(filePath);
+      assetDataUrlCache.set(filePath, cached);
+      return cached.dataUrl;
+    }
+    if (cached) {
+      assetDataUrlCacheBytes -= cached.byteSize;
+      assetDataUrlCache.delete(filePath);
+    }
     const b64 = fs.readFileSync(filePath).toString('base64');
     const url = `data:${mimeType};base64,${b64}`;
-    if (assetDataUrlCache.size >= 120) {
-      const oldest = assetDataUrlCache.keys().next().value;
-      if (oldest) assetDataUrlCache.delete(oldest);
+    const byteSize = Buffer.byteLength(url, 'utf8');
+    if (byteSize <= MAX_ASSET_CACHE_BYTES) {
+      while (
+        assetDataUrlCache.size > 0 &&
+        (assetDataUrlCacheBytes + byteSize > MAX_ASSET_CACHE_BYTES ||
+          assetDataUrlCache.size >= MAX_ASSET_CACHE_ENTRIES)
+      ) {
+        const oldestKey = assetDataUrlCache.keys().next().value;
+        if (!oldestKey) break;
+        const oldestEntry = assetDataUrlCache.get(oldestKey);
+        if (oldestEntry) assetDataUrlCacheBytes -= oldestEntry.byteSize;
+        assetDataUrlCache.delete(oldestKey);
+      }
+      assetDataUrlCache.set(filePath, { dataUrl: url, byteSize, mtimeMs: stat.mtimeMs });
+      assetDataUrlCacheBytes += byteSize;
     }
-    assetDataUrlCache.set(filePath, url);
     return url;
   } catch {
     return null;
@@ -64,7 +88,7 @@ function isAllowedMutation(reqPath: string, method: string): boolean {
   if (/^\/api\/roster\/[A-Za-z0-9_-]+$/.test(reqPath)) {
     return method === 'POST' || method === 'PATCH';
   }
-  if (reqPath === '/api/settings') {
+  if (reqPath === '/api/settings' || reqPath === '/api/fun-stats') {
     return method === 'POST' || method === 'PATCH';
   }
   if (reqPath === '/api/model-routing') {
@@ -295,7 +319,7 @@ async function main(): Promise<void> {
   });
 
   const server = new Server(
-    { name: 'ai-agent-studio', version: '1.0.7' },
+    { name: 'ai-agent-studio', version: '1.0.8' },
     {
       capabilities: {
         tools: {},
@@ -585,7 +609,10 @@ async function main(): Promise<void> {
         };
       }
       try {
-        const resp = await fetch(`${STUDIO_HTTP_URL}${reqPath}`);
+        const sidecarToken = process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN?.trim();
+        const resp = await fetch(`${STUDIO_HTTP_URL}${reqPath}`, {
+          headers: sidecarToken ? { 'X-Sidecar-Token': sidecarToken } : undefined,
+        });
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) {
           return {
@@ -617,9 +644,13 @@ async function main(): Promise<void> {
         };
       }
       try {
+        const sidecarToken = process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN?.trim();
         const resp = await fetch(`${STUDIO_HTTP_URL}${reqPath}`, {
           method,
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(sidecarToken ? { 'X-Sidecar-Token': sidecarToken } : {}),
+          },
           body: args.body !== undefined ? JSON.stringify(args.body) : undefined,
         });
         const data = (await resp.json().catch(() => ({}))) as Record<string, unknown>;

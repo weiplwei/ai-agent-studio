@@ -111,6 +111,7 @@ export interface TokenUsage {
   cacheReadTokens: number | null;
   outputTokens: number | null;
   totalTokens: number | null;
+  latestContextTokens?: number | null;
 }
 
 export interface ToolCallRecord {
@@ -319,6 +320,33 @@ export interface ProjectMonitorMetrics {
   tokenAccountingNote: string;
 }
 
+export type StudioSouvenirId =
+  | 'pet'
+  | 'move'
+  | 'dance'
+  | 'bonk'
+  | 'whip'
+  | 'coax'
+  | 'party'
+  | 'cheer'
+  | 'nap'
+  | 'rally';
+
+export type LoungeStatKind = 'catch' | 'bonk' | 'whip' | 'coax' | 'rally';
+
+export interface LoungeFunStats {
+  caughtCount: number;
+  bonkCount: number;
+  whipCount: number;
+  coaxCount: number;
+  rallyCount: number;
+}
+
+export interface StudioFunStats {
+  souvenirs: StudioSouvenirId[];
+  lounge: LoungeFunStats;
+}
+
 export interface StudioSnapshot {
   mode: 'live' | 'demo';
   isDemo: boolean;
@@ -336,6 +364,7 @@ export interface StudioSnapshot {
   modelRouting: ModelRoutingPolicy;
   capabilities: StudioCapabilities;
   celebrationTrigger: number;
+  funStats?: StudioFunStats;
 }
 
 export type StudioEventType =

@@ -32,6 +32,7 @@ const PRIORITY_LABELS: Record<TaskPriority, string> = {
 interface BossOfficeModalProps {
   snapshot: StudioSnapshot;
   mcpState: McpBridgeState;
+  initialTab?: 'dispatch' | 'queue' | 'approvals' | 'routing';
   onClose: () => void;
   onCreateTask: (payload: {
     title: string;
@@ -43,6 +44,7 @@ interface BossOfficeModalProps {
     dependencies: string[];
   }) => Promise<string | null>;
   onDispatchTask: (taskId: string) => Promise<void>;
+  onCancelTask?: (taskId: string) => Promise<void>;
   onDeleteTask: (taskId: string) => Promise<void>;
   onUpdateSettings: (patch: Partial<StudioSettings>) => Promise<void>;
   onUpdateRouting: (policy: ModelRoutingPolicy) => Promise<void>;
@@ -52,24 +54,31 @@ interface BossOfficeModalProps {
 export const BossOfficeModal: React.FC<BossOfficeModalProps> = ({
   snapshot,
   mcpState,
+  initialTab = 'dispatch',
   onClose,
   onCreateTask,
   onDispatchTask,
+  onCancelTask,
   onDeleteTask,
   onUpdateSettings,
   onUpdateRouting,
   onToast,
 }) => {
-  const [tab, setTab] = useState<'dispatch' | 'queue' | 'approvals' | 'routing'>('dispatch');
+  const [tab, setTab] = useState<'dispatch' | 'queue' | 'approvals' | 'routing'>(initialTab);
   const [title, setTitle] = useState('');
   const [prompt, setPrompt] = useState('');
   const [priority, setPriority] = useState<TaskPriority>('normal');
   const [complexity, setComplexity] = useState<'simple' | 'medium' | 'complex'>('medium');
   const [highRisk, setHighRisk] = useState(false);
   const [dept, setDept] = useState<DepartmentId>('hq');
+  const [selectedDeps, setSelectedDeps] = useState<string[]>([]);
   const [routingDraft, setRoutingDraft] = useState<ModelRoutingPolicy>(snapshot.modelRouting);
 
   useEscapeKey(onClose);
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
 
   useEffect(() => {
     setRoutingDraft(snapshot.modelRouting);
@@ -106,10 +115,11 @@ export const BossOfficeModal: React.FC<BossOfficeModalProps> = ({
         complexity,
         highRisk,
         assignedDepartment: dept,
-        dependencies: [],
+        dependencies: selectedDeps,
       });
       setTitle('');
       setPrompt('');
+      setSelectedDeps([]);
       setTab('queue');
       if (dispatchNow && createdId && snapshot.capabilities.taskDispatch.available) {
         await onDispatchTask(createdId);
@@ -219,6 +229,37 @@ export const BossOfficeModal: React.FC<BossOfficeModalProps> = ({
                   高风险改动（触发高能力模型升级与独立复核建议）
                 </label>
 
+                {snapshot.tasks.some((t) => t.status !== 'completed' && t.status !== 'cancelled') && (
+                  <div style={{ fontSize: 12 }}>
+                    <div style={{ fontWeight: 600, marginBottom: 4 }}>前置依赖任务（可选）</div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 110, overflowY: 'auto', padding: '6px 8px', borderRadius: 8, background: '#FBF7F0', border: '1px solid #EADBC8' }}>
+                      {snapshot.tasks
+                        .filter((t) => t.status !== 'completed' && t.status !== 'cancelled')
+                        .map((depTask) => {
+                          const checked = selectedDeps.includes(depTask.id);
+                          return (
+                            <label key={depTask.id} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, cursor: 'pointer' }}>
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setSelectedDeps((prev) => [...prev, depTask.id]);
+                                  } else {
+                                    setSelectedDeps((prev) => prev.filter((id) => id !== depTask.id));
+                                  }
+                                }}
+                              />
+                              <span>
+                                {depTask.title} ({STATUS_LABELS[depTask.status] ?? depTask.status})
+                              </span>
+                            </label>
+                          );
+                        })}
+                    </div>
+                  </div>
+                )}
+
                 <div style={{ padding: '8px 10px', borderRadius: 10, background: '#F7F1E3', fontSize: 12 }}>
                   <strong>智能模型分工建议：</strong>
                   推荐档位 <code>{previewRec.tier}</code>（别名 <code>{previewRec.modelAlias}</code>）· {previewRec.reason}
@@ -285,22 +326,59 @@ export const BossOfficeModal: React.FC<BossOfficeModalProps> = ({
                     <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 4 }}>{task.prompt}</div>
                     <div style={{ fontSize: 11, marginTop: 6, color: 'var(--oak-dark)' }}>
                       推荐档位：{task.recommendedTier} ({task.recommendedModelAlias}) · {task.routingReason}
+                      {task.retryCount > 0 && (
+                        <span className={`status-badge ${task.escalated ? 'amber' : ''}`} style={{ marginLeft: 6, fontSize: 10, padding: '1px 6px' }}>
+                          重试 {task.retryCount} 次{task.escalated ? ' · 已升档' : ''}
+                        </span>
+                      )}
                     </div>
+                    {task.resultSummary && (
+                      <div style={{ fontSize: 11, color: '#2F6653', marginTop: 4 }}>
+                        ✅ {task.resultSummary}
+                      </div>
+                    )}
+                    {task.errorSummary && (
+                      <div style={{ fontSize: 11, color: '#9E2A2B', marginTop: 4 }}>
+                        ❌ {task.errorSummary}
+                      </div>
+                    )}
                     {task.conflictWarnings.length > 0 && (
                       <div style={{ fontSize: 11, color: '#9E2A2B', marginTop: 4 }}>
                         ⚠ {task.conflictWarnings.join('；')}
                       </div>
                     )}
-                    <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+                    <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
                       <button
                         type="button"
                         className="cozy-btn primary"
-                        disabled={!snapshot.capabilities.taskDispatch.available || task.status === 'blocked' || task.status === 'running'}
+                        disabled={
+                          !snapshot.capabilities.taskDispatch.available ||
+                          task.status === 'blocked' ||
+                          task.status === 'running' ||
+                          task.status === 'completed' ||
+                          task.status === 'cancelled'
+                        }
                         title={snapshot.capabilities.taskDispatch.available ? '调用 ConversationService 派发' : snapshot.capabilities.taskDispatch.reason}
                         onClick={() => onDispatchTask(task.id)}
                       >
-                        🚀 派发执行
+                        {task.status === 'failed' ? '🔄 重试派发' : '🚀 派发执行'}
                       </button>
+                      {onCancelTask && (task.status === 'queued' || task.status === 'blocked') && (
+                        <button
+                          type="button"
+                          className="cozy-btn"
+                          onClick={async () => {
+                            try {
+                              await onCancelTask(task.id);
+                              onToast('已取消排队任务');
+                            } catch (err) {
+                              onToast(err instanceof Error ? err.message : '取消任务失败');
+                            }
+                          }}
+                        >
+                          ⏹ 取消
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="cozy-btn"

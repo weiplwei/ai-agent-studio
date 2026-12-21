@@ -31,6 +31,7 @@ interface EmployeeDrawerProps {
     patch: Partial<Pick<RosterEmployee, 'name' | 'department' | 'personalityTag' | 'appearance'>>,
   ) => Promise<boolean>;
   onLoungeAction?: (kind: LoungeActionKind, rosterId: string) => void;
+  onToast?: (msg: string) => void;
 }
 
 function formatDuration(ms: number): string {
@@ -49,6 +50,7 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
   onSelectAgent,
   onCustomizeRoster,
   onLoungeAction,
+  onToast,
 }) => {
   const roster = selected.rosterId ? snapshot.roster.find((r) => r.id === selected.rosterId) : undefined;
   const agent: AgentInstance | undefined = selected.agentId
@@ -58,6 +60,7 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
       : undefined;
 
   const [editing, setEditing] = useState(false);
+  const [showAllTools, setShowAllTools] = useState(false);
   const [nameDraft, setNameDraft] = useState(roster?.name ?? '');
   const [deptDraft, setDeptDraft] = useState<DepartmentId>(roster?.department ?? 'engineering');
   const [tagDraft, setTagDraft] = useState(roster?.personalityTag ?? '');
@@ -67,6 +70,22 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
   const [hairColor, setHairColor] = useState(roster?.appearance.hairColor ?? '#3B2F2F');
 
   useEscapeKey(onClose);
+
+  useEffect(() => {
+    setShowAllTools(false);
+  }, [agent?.id]);
+
+  const copyToClipboard = async (text: string, label: string) => {
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('Clipboard unavailable');
+      }
+      await navigator.clipboard.writeText(text);
+      onToast?.(`已复制${label}`);
+    } catch {
+      onToast?.(`当前环境限制自动复制，请手动复制${label}`);
+    }
+  };
 
   useEffect(() => {
     if (!roster) return;
@@ -235,6 +254,22 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
                     <div className="kv-label">推理等级</div>
                     <div className="kv-value">{agent.reasoningTier}</div>
                   </div>
+                  <div style={{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <div style={{ minWidth: 0 }}>
+                      <div className="kv-label">会话 ID</div>
+                      <div className="kv-value" style={{ fontFamily: 'monospace', fontSize: 11 }}>
+                        {agent.conversationId.length > 12 ? `${agent.conversationId.slice(0, 12)}…` : agent.conversationId}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="cozy-btn"
+                      style={{ padding: '2px 8px', fontSize: 11, flexShrink: 0 }}
+                      onClick={() => void copyToClipboard(agent.conversationId, '会话 ID')}
+                    >
+                      📋 复制 ID
+                    </button>
+                  </div>
                   <div style={{ gridColumn: '1 / -1' }}>
                     <div className="kv-label">当前任务摘要</div>
                     <div className="kv-value">{agent.currentTaskSummary || '未知 / 暂未记录'}</div>
@@ -293,25 +328,31 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
               )}
 
               <div className="cozy-card">
-                <h4>Token 消耗统计</h4>
+                <h4>Token 消耗统计 (会话累计)</h4>
                 {agent.tokenUsage.available ? (
                   <div className="kv-grid">
                     <div>
-                      <div className="kv-label">Input Tokens</div>
+                      <div className="kv-label">累计 Input</div>
                       <div className="kv-value">{agent.tokenUsage.inputTokens?.toLocaleString() ?? '未知'}</div>
                     </div>
                     <div>
-                      <div className="kv-label">Cache Read</div>
+                      <div className="kv-label">累计 Cache Read</div>
                       <div className="kv-value">{agent.tokenUsage.cacheReadTokens?.toLocaleString() ?? '未知'}</div>
                     </div>
                     <div>
-                      <div className="kv-label">Output Tokens</div>
+                      <div className="kv-label">累计 Output</div>
                       <div className="kv-value">{agent.tokenUsage.outputTokens?.toLocaleString() ?? '未知'}</div>
                     </div>
                     <div>
-                      <div className="kv-label">总计 (In + Out)</div>
+                      <div className="kv-label">累计总计 (In + Out)</div>
                       <div className="kv-value">{agent.tokenUsage.totalTokens?.toLocaleString() ?? '未知'}</div>
                     </div>
+                    {typeof agent.tokenUsage.latestContextTokens === 'number' && (
+                      <div style={{ gridColumn: '1 / -1' }}>
+                        <div className="kv-label">最新单步上下文 (Input + Cache Read)</div>
+                        <div className="kv-value">{agent.tokenUsage.latestContextTokens.toLocaleString()}</div>
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>未知 / 当前事件源未上报 Token 用量字段</div>
@@ -326,12 +367,24 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
               )}
 
               <div className="cozy-card">
-                <h4>最近工具调用 ({agent.recentTools.length})</h4>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+                  <h4 style={{ margin: 0 }}>最近工具调用 ({agent.recentTools.length})</h4>
+                  {agent.recentTools.length > 6 && (
+                    <button
+                      type="button"
+                      className="cozy-btn"
+                      style={{ padding: '2px 8px', fontSize: 11 }}
+                      onClick={() => setShowAllTools((prev) => !prev)}
+                    >
+                      {showAllTools ? '收起' : `展开全部 (${agent.recentTools.length})`}
+                    </button>
+                  )}
+                </div>
                 {agent.recentTools.length === 0 ? (
                   <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>暂无工具调用记录</div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    {agent.recentTools.slice(0, 6).map((tc) => (
+                    {(showAllTools ? agent.recentTools : agent.recentTools.slice(0, 6)).map((tc) => (
                       <div
                         key={tc.id}
                         style={{
@@ -356,9 +409,22 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
               {agent.modifiedFiles.length > 0 && (
                 <div className="cozy-card">
                   <h4>最近修改的文件 ({agent.modifiedFiles.length})</h4>
-                  <ul style={{ margin: 0, paddingLeft: 18, fontSize: 11, color: 'var(--ink-primary)' }}>
-                    {agent.modifiedFiles.slice(0, 10).map((f) => (
-                      <li key={f} style={{ wordBreak: 'break-all' }}>{f}</li>
+                  <ul style={{ margin: 0, paddingLeft: 18, fontSize: 11, color: 'var(--ink-primary)', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    {agent.modifiedFiles.slice(0, 15).map((f) => (
+                      <li key={f} style={{ wordBreak: 'break-all' }}>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <span>{f}</span>
+                          <button
+                            type="button"
+                            className="cozy-btn"
+                            title="复制文件路径"
+                            style={{ padding: '1px 5px', fontSize: 10 }}
+                            onClick={() => void copyToClipboard(f, '文件路径')}
+                          >
+                            📋
+                          </button>
+                        </span>
+                      </li>
                     ))}
                   </ul>
                 </div>

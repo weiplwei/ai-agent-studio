@@ -393,4 +393,294 @@ describe('StudioEngine & HookAdapter', () => {
     const task = engine.createTask({ title: 'Safe routing', prompt: 'hello' });
     expect(task.recommendedModelAlias).toBeTruthy();
   });
+
+  it('syncs dispatched task lifecycle, escalates on retry, unblocks deps, accumulates tokens, guards PostInvocation, and detects passive file conflicts', () => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-lifecycle-'));
+    tempDirs.push(dataDir);
+
+    const store = new JsonStore(dataDir);
+    const engine = new StudioEngine({
+      store,
+      defaultSettings: DEFAULT_SETTINGS,
+      defaultRouting: DEFAULT_MODEL_ROUTING_POLICY,
+      capabilities: DUMMY_CAPS,
+    });
+
+    const parent = engine.createTask({
+      title: 'Docs task',
+      prompt: 'write docs',
+      complexity: 'simple',
+      assignedDepartment: 'docs',
+    });
+    const child = engine.createTask({
+      title: 'Follow-up task',
+      prompt: 'review docs',
+      dependencies: [parent.id],
+    });
+    expect(parent.recommendedTier).toBe('fast');
+    expect(child.status).toBe('blocked');
+
+    const convId = 'conv-task-sync';
+    engine.updateTask(parent.id, { status: 'running', conversationId: convId });
+
+    const now = new Date().toISOString();
+    // 1. approval.requested -> awaiting_approval, PostInvocation must not clobber it
+    engine.applyEvent({
+      id: 'ts-ask',
+      dedupeKey: 'ts-ask',
+      type: 'approval.requested',
+      timestamp: now,
+      source: 'hook',
+      isDemo: false,
+      conversationId: convId,
+      waitingReason: 'Confirm write?',
+      isRunning: true,
+    });
+    engine.applyEvent({
+      id: 'ts-postinv',
+      dedupeKey: 'ts-postinv',
+      type: 'state.unknown',
+      timestamp: now,
+      source: 'hook',
+      isDemo: false,
+      conversationId: convId,
+      isRunning: true,
+    });
+    let snap = engine.getSnapshot('live');
+    expect(snap.tasks.find((t) => t.id === parent.id)?.status).toBe('awaiting_approval');
+    expect(snap.agents.find((a) => a.id === convId)?.workState).toBe('awaiting_approval');
+
+    // 2. approval.resolved -> running
+    engine.applyEvent({
+      id: 'ts-res',
+      dedupeKey: 'ts-res',
+      type: 'approval.resolved',
+      timestamp: now,
+      source: 'hook',
+      isDemo: false,
+      conversationId: convId,
+      isRunning: true,
+    });
+    expect(engine.getSnapshot('live').tasks.find((t) => t.id === parent.id)?.status).toBe('running');
+
+    // 3. task.failed twice -> retryCount increments & escalates from fast to balanced
+    engine.applyEvent({
+      id: 'ts-fail-1',
+      dedupeKey: 'ts-fail-1',
+      type: 'task.failed',
+      timestamp: now,
+      source: 'hook',
+      isDemo: false,
+      conversationId: convId,
+      toolError: 'First failure',
+      isRunning: false,
+    });
+    expect(engine.getSnapshot('live').tasks.find((t) => t.id === parent.id)?.retryCount).toBe(1);
+    engine.updateTask(parent.id, { status: 'running' });
+    engine.applyEvent({
+      id: 'ts-fail-2',
+      dedupeKey: 'ts-fail-2',
+      type: 'task.failed',
+      timestamp: now,
+      source: 'hook',
+      isDemo: false,
+      conversationId: convId,
+      toolError: 'Second failure',
+      isRunning: false,
+    });
+    const failedParent = engine.getSnapshot('live').tasks.find((t) => t.id === parent.id)!;
+    expect(failedParent.status).toBe('failed');
+    expect(failedParent.retryCount).toBe(2);
+    expect(failedParent.escalated).toBe(true);
+    expect(failedParent.recommendedTier).toBe('balanced');
+    expect(failedParent.errorSummary).toBe('Second failure');
+
+    // PostInvocation must not clobber error state
+    engine.applyEvent({
+      id: 'ts-postinv-err',
+      dedupeKey: 'ts-postinv-err',
+      type: 'state.unknown',
+      timestamp: now,
+      source: 'hook',
+      isDemo: false,
+      conversationId: convId,
+      isRunning: true,
+    });
+    expect(engine.getSnapshot('live').agents.find((a) => a.id === convId)?.workState).toBe('error');
+
+    // 4. Retry & complete -> unblocks dependent child task
+    engine.updateTask(parent.id, { status: 'running' });
+    engine.applyEvent({
+      id: 'ts-done',
+      dedupeKey: 'ts-done',
+      type: 'task.completed',
+      timestamp: now,
+      source: 'hook',
+      isDemo: false,
+      conversationId: convId,
+      deliverableSummary: 'Docs finished',
+      isRunning: false,
+    });
+    snap = engine.getSnapshot('live');
+    expect(snap.tasks.find((t) => t.id === parent.id)?.status).toBe('completed');
+    expect(snap.tasks.find((t) => t.id === parent.id)?.resultSummary).toBe('Docs finished');
+    expect(snap.tasks.find((t) => t.id === child.id)?.status).toBe('queued');
+
+    // 5. Cumulative tokens deduped per stepIndex + latestContextTokens
+    engine.applyEvent({
+      id: 'tok-1',
+      dedupeKey: 'tok-1',
+      type: 'usage.updated',
+      timestamp: now,
+      source: 'transcript',
+      isDemo: false,
+      conversationId: convId,
+      stepIndex: 1,
+      tokenUsage: { available: true, inputTokens: 1000, cacheReadTokens: 200, outputTokens: 150 },
+      isRunning: true,
+    });
+    engine.applyEvent({
+      id: 'tok-1-dup',
+      dedupeKey: 'tok-1-dup',
+      type: 'usage.updated',
+      timestamp: now,
+      source: 'transcript',
+      isDemo: false,
+      conversationId: convId,
+      stepIndex: 1,
+      tokenUsage: { available: true, inputTokens: 1000, cacheReadTokens: 200, outputTokens: 150 },
+      isRunning: true,
+    });
+    engine.applyEvent({
+      id: 'tok-2',
+      dedupeKey: 'tok-2',
+      type: 'usage.updated',
+      timestamp: now,
+      source: 'transcript',
+      isDemo: false,
+      conversationId: convId,
+      stepIndex: 2,
+      tokenUsage: { available: true, inputTokens: 500, cacheReadTokens: 1100, outputTokens: 250 },
+      isRunning: true,
+    });
+    const tokAgent = engine.getSnapshot('live').agents.find((a) => a.id === convId)!;
+    expect(tokAgent.tokenUsage.inputTokens).toBe(1500);
+    expect(tokAgent.tokenUsage.cacheReadTokens).toBe(1300);
+    expect(tokAgent.tokenUsage.outputTokens).toBe(400);
+    expect(tokAgent.tokenUsage.totalTokens).toBe(1900);
+    expect(tokAgent.tokenUsage.latestContextTokens).toBe(1600);
+
+    // 6. Subagent inherits parent projectId + customized employee preserves department
+    const projB = engine.createProject({ name: 'Project B', workspacePath: dataDir, description: 'B' });
+    engine.customizeRosterEmployee('emp-gm', { department: 'architecture' });
+    engine.applyEvent({
+      id: 'p-start',
+      dedupeKey: 'p-start',
+      type: 'session.created',
+      timestamp: now,
+      source: 'hook',
+      isDemo: false,
+      conversationId: 'parent-b',
+      projectId: projB.id,
+      isRunning: true,
+    });
+    engine.applyEvent({
+      id: 'p-resume',
+      dedupeKey: 'p-resume',
+      type: 'agent.started',
+      timestamp: now,
+      source: 'hook',
+      isDemo: false,
+      conversationId: 'parent-b',
+      isRunning: true,
+    });
+    engine.applyEvent({
+      id: 'c-spawn',
+      dedupeKey: 'c-spawn',
+      type: 'agent.spawned',
+      timestamp: now,
+      source: 'transcript',
+      isDemo: false,
+      conversationId: 'child-b',
+      parentConversationId: 'parent-b',
+      isRunning: true,
+    });
+    snap = engine.getSnapshot('live');
+    expect(snap.agents.find((a) => a.id === 'parent-b')?.department).toBe('architecture');
+    expect(snap.agents.find((a) => a.id === 'child-b')?.projectId).toBe(projB.id);
+
+    // 7. Passive-mode file conflict detection normalizes slashes/case & emits warning timeline entry
+    engine.applyEvent({
+      id: 'f-parent',
+      dedupeKey: 'f-parent',
+      type: 'file.modified',
+      timestamp: now,
+      source: 'transcript',
+      isDemo: false,
+      conversationId: 'parent-b',
+      modifiedFiles: ['D:\\Repo\\Src\\Shared.ts'],
+      isRunning: true,
+    });
+    engine.applyEvent({
+      id: 'f-child',
+      dedupeKey: 'f-child',
+      type: 'file.modified',
+      timestamp: now,
+      source: 'transcript',
+      isDemo: false,
+      conversationId: 'child-b',
+      modifiedFiles: ['d:/repo/src/shared.ts'],
+      isRunning: true,
+    });
+    expect(
+      engine
+        .getSnapshot('live')
+        .timeline.filter((e) => e.severity === 'warning' && e.summary.toLowerCase().includes('shared.ts')),
+    ).toHaveLength(1);
+  });
+
+  it('persists fun-stats monotonically to disk, merges legacy stats, and isolates Demo mode', () => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-fun-stats-'));
+    tempDirs.push(dataDir);
+
+    const store = new JsonStore(dataDir);
+    const engine = new StudioEngine({
+      store,
+      defaultSettings: DEFAULT_SETTINGS,
+      defaultRouting: DEFAULT_MODEL_ROUTING_POLICY,
+      capabilities: DUMMY_CAPS,
+    });
+
+    engine.updateFunStats({ earnSouvenir: 'pet', recordLounge: 'bonk' }, 'live');
+    engine.updateFunStats(
+      {
+        merge: {
+          souvenirs: ['nap', 'party'],
+          lounge: { caughtCount: 3, bonkCount: 0, whipCount: 2, coaxCount: 1, rallyCount: 4 },
+        },
+      },
+      'live',
+    );
+    // Demo updates must NOT touch live fun-stats.json
+    engine.updateFunStats({ earnSouvenir: 'cheer', recordLounge: 'whip' }, 'demo');
+
+    const store2 = new JsonStore(dataDir);
+    const engine2 = new StudioEngine({
+      store: store2,
+      defaultSettings: DEFAULT_SETTINGS,
+      defaultRouting: DEFAULT_MODEL_ROUTING_POLICY,
+      capabilities: DUMMY_CAPS,
+    });
+    const restored = engine2.getSnapshot('live').funStats!;
+    expect(restored.souvenirs).toEqual(['pet', 'party', 'nap']);
+    expect(restored.lounge).toEqual({
+      caughtCount: 3,
+      bonkCount: 1,
+      whipCount: 2,
+      coaxCount: 1,
+      rallyCount: 4,
+    });
+    expect(engine.getSnapshot('demo').funStats?.souvenirs).toEqual(['cheer']);
+    expect(engine.getSnapshot('demo').funStats?.lounge.whipCount).toBe(1);
+  });
 });

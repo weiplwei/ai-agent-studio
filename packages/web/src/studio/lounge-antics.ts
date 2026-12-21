@@ -1,5 +1,10 @@
 import { ENTERTAINMENT_DISCLAIMER, type AchievementRecord, type CrossPetCharacterId } from '@studio/shared';
-import { resolveApiBase, resolveLoopbackFallbackOrigin } from './api-base.js';
+import {
+  getBootGlobals,
+  resolveApiBase,
+  resolveLoopbackFallbackOrigin,
+  sidecarAwareFetch,
+} from './api-base.js';
 import {
   resolveSafePoseForCharacter,
   type CrossPetPose,
@@ -432,13 +437,19 @@ export async function resolveLoungeStickerMedia(
 
   const base = resolveApiBase();
   const fallbackOrigin = resolveLoopbackFallbackOrigin();
+  const bootToken = getBootGlobals().token?.trim() || '';
+  const queryStr = params.toString();
   const tryUrls = base === ''
-    ? [`/api/lounge-stickers/match?${params.toString()}`, `${fallbackOrigin}/api/lounge-stickers/match?${params.toString()}`]
-    : [`${base}/api/lounge-stickers/match?${params.toString()}`];
+    ? [`/api/lounge-stickers/match?${queryStr}`, `${fallbackOrigin}/api/lounge-stickers/match?${queryStr}`]
+    : [`${base}/api/lounge-stickers/match?${queryStr}`];
 
   for (const url of tryUrls) {
     try {
-      const resp = await window.fetch(url);
+      const resp = url.startsWith('/')
+        ? await sidecarAwareFetch(url)
+        : await window.fetch(url, {
+            headers: bootToken ? { 'X-Sidecar-Token': bootToken } : undefined,
+          });
       if (!resp.ok) continue;
       const data = (await resp.json()) as {
         ok?: boolean;
@@ -446,8 +457,12 @@ export async function resolveLoungeStickerMedia(
       };
       if (data.matched?.url) {
         const prefix = url.startsWith(fallbackOrigin) ? fallbackOrigin : base;
+        let mediaUrl = `${prefix}${data.matched.url}`;
+        if (prefix !== '' && bootToken) {
+          mediaUrl += `${mediaUrl.includes('?') ? '&' : '?'}token=${encodeURIComponent(bootToken)}`;
+        }
         return {
-          mediaUrl: `${prefix}${data.matched.url}`,
+          mediaUrl,
           fileName: data.matched.name,
           isAnimated: Boolean(data.matched.isAnimated),
         };

@@ -6,28 +6,36 @@ import type {
   ApprovalAlert,
   DepartmentId,
   JobRole,
+  LoungeStatKind,
   ModelRoutingPolicy,
   ProjectMonitorMetrics,
   ProjectRecord,
   RosterEmployee,
   StudioCapabilities,
   StudioEvent,
+  StudioFunStats,
   StudioSettings,
   StudioSnapshot,
+  StudioSouvenirId,
   StudioTask,
   TimelineEntry,
 } from '@studio/shared';
 import {
   DEFAULT_MODEL_ROUTING_POLICY,
+  VALID_DEPARTMENT_IDS,
   WORK_STATE_LABELS,
+  applyFunStatAction,
   calculateLevelFromXp,
   computeAchievements,
+  createDefaultFunStats,
   createDefaultRoster,
   inferDepartmentFromContext,
   mapToolToWorkState,
+  mergeFunStats,
   parseModelInfo,
   recommendModelForTask,
   redactText,
+  sanitizeAppearancePatch,
   sanitizeRecord,
 } from '@studio/shared';
 import type { JsonStore } from '../storage/json-store.js';
@@ -41,6 +49,9 @@ interface EngineStateContainer {
   approvals: ApprovalAlert[];
   timeline: TimelineEntry[];
   celebrationTrigger: number;
+  seenUsageSteps: Map<string, Set<string>>;
+  reportedFileConflicts: Set<string>;
+  funStats: StudioFunStats;
 }
 
 const ROLE_TO_PREF_DEPT: Record<JobRole, DepartmentId> = {
@@ -97,6 +108,9 @@ export class StudioEngine {
       approvals: [],
       timeline: loaded.timeline,
       celebrationTrigger: 0,
+      seenUsageSteps: new Map(),
+      reportedFileConflicts: new Set(),
+      funStats: loaded.funStats,
     };
 
     if (this.live.projects.length === 0) {
@@ -144,6 +158,9 @@ export class StudioEngine {
       approvals: [],
       timeline: [],
       celebrationTrigger: 0,
+      seenUsageSteps: new Map(),
+      reportedFileConflicts: new Set(),
+      funStats: createDefaultFunStats(),
     };
   }
 
@@ -221,6 +238,30 @@ export class StudioEngine {
 
   getSettings(): StudioSettings {
     return this.settings;
+  }
+
+  updateFunStats(
+    patch: { earnSouvenir?: StudioSouvenirId; recordLounge?: LoungeStatKind; merge?: unknown },
+    requestedMode?: 'live' | 'demo',
+  ): StudioFunStats {
+    const mode = requestedMode ?? this.mode;
+    const container = mode === 'demo' ? this.demo : this.live;
+    let next = container.funStats;
+    if (patch.merge !== undefined) {
+      next = mergeFunStats(next, patch.merge);
+    }
+    if (patch.earnSouvenir || patch.recordLounge) {
+      next = applyFunStatAction(next, {
+        earnSouvenir: patch.earnSouvenir,
+        recordLounge: patch.recordLounge,
+      });
+    }
+    container.funStats = next;
+    if (container === this.live) {
+      this.store.saveFunStats(container.funStats);
+    }
+    this.scheduleNotify();
+    return container.funStats;
   }
 
   updateSettings(patch: Partial<StudioSettings>): StudioSettings {
@@ -403,12 +444,17 @@ export class StudioEngine {
     patch: Partial<Pick<RosterEmployee, 'name' | 'department' | 'roleTitle' | 'personalityTag' | 'responsibilities' | 'appearance'>>,
   ): void {
     if (patch.name !== undefined) emp.name = redactText(patch.name, 40) || emp.name;
-    if (patch.department !== undefined) emp.department = patch.department;
+    if (patch.department !== undefined && VALID_DEPARTMENT_IDS.has(patch.department)) {
+      emp.department = patch.department;
+    }
     if (patch.roleTitle !== undefined) emp.roleTitle = redactText(patch.roleTitle, 40) || emp.roleTitle;
     if (patch.personalityTag !== undefined) emp.personalityTag = redactText(patch.personalityTag, 60);
     if (patch.responsibilities !== undefined) emp.responsibilities = redactText(patch.responsibilities, 140);
     if (patch.appearance !== undefined) {
-      emp.appearance = { ...emp.appearance, ...patch.appearance };
+      const safeAppearance = sanitizeAppearancePatch(patch.appearance);
+      if (Object.keys(safeAppearance).length > 0) {
+        emp.appearance = { ...emp.appearance, ...safeAppearance };
+      }
     }
   }
 
@@ -454,7 +500,10 @@ export class StudioEngine {
   }): StudioTask {
     const projectId = input.projectId ?? this.live.activeProjectId ?? this.live.projects[0]?.id ?? 'proj-default';
     const deps = (input.dependencies ?? []).filter((d) => this.live.tasks.some((t) => t.id === d));
-    const dept = input.assignedDepartment ?? 'hq';
+    const dept: DepartmentId =
+      input.assignedDepartment && VALID_DEPARTMENT_IDS.has(input.assignedDepartment)
+        ? input.assignedDepartment
+        : 'hq';
     const rec = recommendModelForTask(
       {
         complexity: input.complexity ?? 'medium',
@@ -555,9 +604,14 @@ export class StudioEngine {
     const container = event.isDemo ? this.demo : this.live;
     const isLiveContainer = container === this.live;
 
+    const parentProjectId = event.parentConversationId
+      ? (container.agents.get(event.parentConversationId)?.projectId ?? null)
+      : null;
     const projectId =
       event.projectId ??
-      (event.workspacePath ? this.ensureProjectForWorkspace(event.workspacePath, container) : container.activeProjectId);
+      (event.workspacePath ? this.ensureProjectForWorkspace(event.workspacePath, container) : null) ??
+      parentProjectId ??
+      container.activeProjectId;
 
     let agent = container.agents.get(event.conversationId);
     if (!agent) {
@@ -586,20 +640,57 @@ export class StudioEngine {
       agent.reasoningTier = parsed.reasoningTier;
     }
 
-    // Update real token accounting (never fake!)
+    // Update real cumulative token accounting (never fake, deduped per step!)
     if (event.tokenUsage) {
-      const inTok = event.tokenUsage.inputTokens ?? agent.tokenUsage.inputTokens;
-      const cacheTok = event.tokenUsage.cacheReadTokens ?? agent.tokenUsage.cacheReadTokens;
-      const outTok = event.tokenUsage.outputTokens ?? agent.tokenUsage.outputTokens;
-      if (inTok !== null || outTok !== null || cacheTok !== null) {
-        const total = (inTok ?? 0) + (outTok ?? 0);
-        agent.tokenUsage = {
-          available: true,
-          inputTokens: inTok ?? null,
-          cacheReadTokens: cacheTok ?? null,
-          outputTokens: outTok ?? null,
-          totalTokens: total,
-        };
+      const incomingIn =
+        typeof event.tokenUsage.inputTokens === 'number' && Number.isFinite(event.tokenUsage.inputTokens)
+          ? event.tokenUsage.inputTokens
+          : null;
+      const incomingCache =
+        typeof event.tokenUsage.cacheReadTokens === 'number' && Number.isFinite(event.tokenUsage.cacheReadTokens)
+          ? event.tokenUsage.cacheReadTokens
+          : null;
+      const incomingOut =
+        typeof event.tokenUsage.outputTokens === 'number' && Number.isFinite(event.tokenUsage.outputTokens)
+          ? event.tokenUsage.outputTokens
+          : null;
+
+      if (incomingIn !== null || incomingCache !== null || incomingOut !== null) {
+        const usageKey =
+          event.stepIndex !== undefined ? `step:${event.stepIndex}` : event.dedupeKey || event.id;
+        let seenSet = container.seenUsageSteps.get(agent.id);
+        if (!seenSet) {
+          seenSet = new Set<string>();
+          container.seenUsageSteps.set(agent.id, seenSet);
+        }
+        if (!seenSet.has(usageKey)) {
+          seenSet.add(usageKey);
+          if (seenSet.size > 4000) {
+            const oldest = seenSet.values().next().value;
+            if (oldest) seenSet.delete(oldest);
+          }
+          const nextIn =
+            incomingIn !== null ? (agent.tokenUsage.inputTokens ?? 0) + incomingIn : agent.tokenUsage.inputTokens;
+          const nextCache =
+            incomingCache !== null
+              ? (agent.tokenUsage.cacheReadTokens ?? 0) + incomingCache
+              : agent.tokenUsage.cacheReadTokens;
+          const nextOut =
+            incomingOut !== null ? (agent.tokenUsage.outputTokens ?? 0) + incomingOut : agent.tokenUsage.outputTokens;
+          const latestContext =
+            incomingIn !== null || incomingCache !== null
+              ? (incomingIn ?? 0) + (incomingCache ?? 0)
+              : (agent.tokenUsage.latestContextTokens ?? null);
+          const total = (nextIn ?? 0) + (nextOut ?? 0);
+          agent.tokenUsage = {
+            available: true,
+            inputTokens: nextIn ?? null,
+            cacheReadTokens: nextCache ?? null,
+            outputTokens: nextOut ?? null,
+            totalTokens: total,
+            latestContextTokens: latestContext,
+          };
+        }
       }
     }
 
@@ -634,7 +725,9 @@ export class StudioEngine {
           typeNameHint: event.typeNameHint,
           isRoot: !agent.parentId,
         });
-        agent.department = inferred.department;
+        if (!agent.rosterEmployeeId) {
+          agent.department = inferred.department;
+        }
         this.bindRosterIfUnbound(agent, inferred.role, container);
         agent.workState = event.taskSummary ? 'assigned' : 'planning';
         timelineSummary =
@@ -682,6 +775,16 @@ export class StudioEngine {
         // Keep permanent employee's home department unless actively visiting QA/Meeting/Research
         if (!agent.rosterEmployeeId || mapped === 'testing' || mapped === 'researching' || mapped === 'planning') {
           agent.department = mapped === 'planning' && agent.childIds.length > 0 ? 'meeting_room' : inferred.department;
+        }
+
+        if (event.modifiedFiles && event.modifiedFiles.length > 0) {
+          for (const f of event.modifiedFiles) {
+            const clean = redactText(f, 220);
+            if (clean && !agent.modifiedFiles.includes(clean)) {
+              agent.modifiedFiles = [clean, ...agent.modifiedFiles].slice(0, 30);
+            }
+          }
+          this.detectFileConflicts(agent, event.modifiedFiles, container, event.timestamp, isHist);
         }
 
         const toolKey = `${event.conversationId}:${event.toolName ?? 'unknown'}:${event.stepIndex ?? ''}`;
@@ -745,7 +848,7 @@ export class StudioEngine {
             agent.modifiedFiles = [clean, ...agent.modifiedFiles].slice(0, 30);
           }
         }
-        this.detectFileConflicts(agent, files, container);
+        this.detectFileConflicts(agent, files, container, event.timestamp, Boolean(event.isHistoricalReplay));
         if (files.length > 0) {
           this.pushWorkLog(agent, `修改文件: ${path.basename(files[0])}`);
           timelineSummary = `${agent.displayName} 修改了 ${files.map((f) => path.basename(f)).join(', ')}`;
@@ -846,7 +949,14 @@ export class StudioEngine {
       }
 
       case 'state.unknown': {
-        agent.workState = event.isRunning ? 'processing' : 'unknown';
+        if (
+          agent.workState !== 'awaiting_approval' &&
+          agent.workState !== 'error' &&
+          agent.workState !== 'completed' &&
+          agent.workState !== 'offline'
+        ) {
+          agent.workState = event.isRunning ? 'processing' : 'unknown';
+        }
         break;
       }
     }
@@ -864,6 +974,10 @@ export class StudioEngine {
     }
 
     agent.stateLabel = WORK_STATE_LABELS[agent.workState];
+
+    if (isLiveContainer && !event.isHistoricalReplay) {
+      this.syncLinkedTasksForEvent(agent, event, container);
+    }
 
     if (timelineSummary) {
       const entry: TimelineEntry = {
@@ -937,6 +1051,7 @@ export class StudioEngine {
         cacheReadTokens: null,
         outputTokens: null,
         totalTokens: null,
+        latestContextTokens: null,
       },
       recentTools: [],
       modifiedFiles: [],
@@ -1019,20 +1134,145 @@ export class StudioEngine {
     }
   }
 
-  private detectFileConflicts(agent: AgentInstance, files: string[], container: EngineStateContainer): void {
+  private syncLinkedTasksForEvent(
+    agent: AgentInstance,
+    event: StudioEvent,
+    container: EngineStateContainer,
+  ): void {
+    let changed = false;
+    const matchedTasks = container.tasks.filter((t) => t.conversationId === agent.conversationId);
+    if (matchedTasks.length === 0) return;
+
+    for (const task of matchedTasks) {
+      if (
+        event.type === 'approval.requested' ||
+        (event.type === 'tool.started' && agent.workState === 'awaiting_approval')
+      ) {
+        if (task.status === 'running') {
+          task.status = 'awaiting_approval';
+          task.assignedAgentId = agent.id;
+          task.updatedAt = event.timestamp;
+          changed = true;
+        }
+      } else if (
+        event.type === 'approval.resolved' ||
+        event.type === 'task.recovered' ||
+        (event.type === 'tool.started' && agent.workState !== 'awaiting_approval')
+      ) {
+        if (task.status === 'awaiting_approval') {
+          task.status = 'running';
+          task.assignedAgentId = agent.id;
+          task.updatedAt = event.timestamp;
+          changed = true;
+        }
+      } else if (event.type === 'task.completed') {
+        if (task.status === 'running' || task.status === 'awaiting_approval') {
+          task.status = 'completed';
+          task.assignedAgentId = agent.id;
+          task.resultSummary = agent.lastDeliverableSummary ?? '任务已完成';
+          task.errorSummary = null;
+          task.updatedAt = event.timestamp;
+          changed = true;
+        }
+      } else if (event.type === 'task.failed') {
+        if (task.status === 'running' || task.status === 'awaiting_approval') {
+          task.status = 'failed';
+          task.assignedAgentId = agent.id;
+          task.errorSummary = agent.lastError ?? '任务执行失败';
+          task.retryCount += 1;
+          const rec = recommendModelForTask(
+            {
+              complexity: task.complexity,
+              highRisk: task.highRisk,
+              assignedDepartment: task.assignedDepartment,
+              retryCount: task.retryCount,
+              priority: task.priority,
+            },
+            this.modelRouting,
+          );
+          task.recommendedTier = rec.tier;
+          task.recommendedModelAlias = rec.modelAlias;
+          task.routingReason = rec.reason;
+          task.escalated = rec.escalated;
+          task.updatedAt = event.timestamp;
+          changed = true;
+        }
+      } else if (event.type === 'agent.cancelled') {
+        if (task.status === 'running' || task.status === 'awaiting_approval') {
+          task.status = 'cancelled';
+          task.updatedAt = event.timestamp;
+          changed = true;
+        }
+      }
+    }
+
+    if (changed) {
+      this.recomputeBlockedTasks(container);
+      this.store.saveTasks(container.tasks);
+    }
+  }
+
+  private detectFileConflicts(
+    agent: AgentInstance,
+    files: string[],
+    container: EngineStateContainer,
+    timestamp = new Date().toISOString(),
+    isHistoricalReplay = false,
+  ): void {
     if (files.length === 0) return;
+    const normalizeKey = (p: string) => path.normalize(p).replace(/\\/g, '/').toLowerCase();
+    let tasksChanged = false;
+
     for (const other of container.agents.values()) {
       if (other.id === agent.id || !other.isLive) continue;
+      const otherNormSet = new Set(other.modifiedFiles.map(normalizeKey));
       for (const f of files) {
-        if (other.modifiedFiles.includes(f)) {
-          const msg = `并发文件冲突风险：${agent.displayName} 与 ${other.displayName} 同时修改 ${path.basename(f)}`;
-          for (const task of container.tasks) {
-            if (task.status === 'running' && !task.conflictWarnings.includes(msg)) {
-              task.conflictWarnings.push(msg);
+        const normKey = normalizeKey(f);
+        if (!normKey || !otherNormSet.has(normKey)) continue;
+        const msg = `并发文件冲突风险：${agent.displayName} 与 ${other.displayName} 同时修改 ${path.basename(f)}`;
+        for (const task of container.tasks) {
+          if (task.status === 'running' && !task.conflictWarnings.includes(msg)) {
+            task.conflictWarnings.push(msg);
+            tasksChanged = true;
+          }
+        }
+        const pairKey = `${[agent.id, other.id].sort().join('|')}:${normKey}`;
+        if (!container.reportedFileConflicts.has(pairKey)) {
+          container.reportedFileConflicts.add(pairKey);
+          if (container.reportedFileConflicts.size > 500) {
+            const oldest = container.reportedFileConflicts.values().next().value;
+            if (oldest) container.reportedFileConflicts.delete(oldest);
+          }
+          const entry: TimelineEntry = {
+            id: `tl-conflict-${crypto.createHash('sha1').update(pairKey).digest('hex').slice(0, 10)}`,
+            timestamp,
+            type: 'file.modified',
+            projectId: agent.projectId,
+            agentId: agent.id,
+            agentName: agent.displayName,
+            department: agent.department,
+            summary: msg,
+            severity: 'warning',
+            isDemo: agent.isDemo,
+          };
+          container.timeline.push(entry);
+          if (container.timeline.length > this.historyLimit) {
+            container.timeline.splice(0, container.timeline.length - this.historyLimit);
+          }
+          if (container === this.live && !isHistoricalReplay && !this.seenHistoryIds.has(entry.id)) {
+            this.seenHistoryIds.add(entry.id);
+            if (this.seenHistoryIds.size > 5000) {
+              const first = this.seenHistoryIds.values().next().value;
+              if (first) this.seenHistoryIds.delete(first);
             }
+            this.store.appendHistory(entry);
           }
         }
       }
+    }
+
+    if (tasksChanged && container === this.live) {
+      this.store.saveTasks(container.tasks);
     }
   }
 
@@ -1166,6 +1406,7 @@ export class StudioEngine {
       modelRouting: this.modelRouting,
       capabilities: this.capabilities,
       celebrationTrigger: container.celebrationTrigger,
+      funStats: container.funStats,
     };
   }
 
@@ -1249,6 +1490,7 @@ export class StudioEngine {
       timeline: this.live.timeline,
       settings: this.settings,
       modelRouting: this.modelRouting,
+      funStats: this.live.funStats,
     });
   }
 }

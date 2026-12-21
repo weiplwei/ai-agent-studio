@@ -73,4 +73,24 @@ describe('redactor & privacy boundary', () => {
     const arrClean = sanitizeRecord({ tokens: ['secret-a', 'secret-b'] }) as { tokens: string[] };
     expect(arrClean.tokens).toEqual(['[REDACTED]', '[REDACTED]']);
   });
+
+  it('redacts bare JWTs, credentialed URIs, and additional provider token prefixes', () => {
+    const raw = [
+      'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U',
+      'postgres://admin:superDbPass!@db.internal:5432/app',
+      'https://alice:ghp_secretpat12345@github.com/org/repo.git',
+      'hf_1234567890abcdef123456',
+      'glpat-1234567890abcdef1234',
+    ].join('\n');
+    const cleaned = redactText(raw, 2000);
+    expect(cleaned).not.toContain('eyJhbGciOiJIUzI1NiIs');
+    expect(cleaned).not.toContain('superDbPass!');
+    expect(cleaned).not.toContain('ghp_secretpat12345');
+    expect(cleaned).not.toContain('hf_1234567890abcdef');
+    expect(cleaned).not.toContain('glpat-1234567890abcdef');
+    expect(cleaned).toContain('[REDACTED_JWT]');
+    expect(cleaned).toContain('postgres://admin:[REDACTED]@db.internal:5432/app');
+    expect(cleaned).toContain('https://alice:[REDACTED]@github.com/org/repo.git');
+    expect(cleaned).toContain('[REDACTED_TOKEN]');
+  });
 });

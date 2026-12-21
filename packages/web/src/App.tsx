@@ -8,7 +8,13 @@ import {
   type SelectedEntity,
 } from './studio/StudioCanvas.js';
 import type { AreaGatherMode, DollhouseArea, DollhouseFloor } from './studio/dollhouse-scene.js';
-import { SOUVENIR_DEFS, earnSouvenir, loadSouvenirs, type SouvenirId } from './studio/souvenirs.js';
+import {
+  SOUVENIR_DEFS,
+  SOUVENIR_STORAGE_KEY,
+  earnSouvenir,
+  loadSouvenirs,
+  type SouvenirId,
+} from './studio/souvenirs.js';
 import { SouvenirsModal } from './components/SouvenirsModal.js';
 import { studioAudio } from './studio/audio.js';
 import type { CrossPetPose } from './studio/crosspet-sprites.js';
@@ -16,6 +22,7 @@ import {
   loadLoungeStats,
   recordLoungeStat,
   resolveLoungeStickerMedia,
+  saveLoungeStats,
   type LoungeActionKind,
   type LoungeAnticStats,
 } from './studio/lounge-antics.js';
@@ -60,9 +67,12 @@ export const App: React.FC = () => {
   const [loungeStats, setLoungeStats] = useState<LoungeAnticStats>(() => loadLoungeStats(false));
   const loungeStatsRef = React.useRef<LoungeAnticStats>(loungeStats);
   loungeStatsRef.current = loungeStats;
+  const migratedFunStatsRef = React.useRef(false);
   const [theaterScene, setTheaterScene] = useState<LoungeTheaterScene | null>(null);
   const theaterSeqRef = React.useRef(0);
   const [activeModal, setActiveModal] = useState<ActiveModal>(null);
+  const [bossInitialTab, setBossInitialTab] = useState<'dispatch' | 'queue' | 'approvals' | 'routing'>('dispatch');
+  const prevAttentionRef = React.useRef<number>(0);
   const [resetCameraSeq, setResetCameraSeq] = useState(0);
   const [cameraCommand, setCameraCommand] = useState<CameraCommand | null>(null);
   const [activeFloor, setActiveFloor] = useState<DollhouseFloor>(0);
@@ -76,13 +86,56 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     if (!snapshot) return;
+    if (snapshot.funStats) {
+      const serverSouv = snapshot.funStats.souvenirs;
+      const serverLounge = snapshot.funStats.lounge;
+
+      if (!snapshot.isDemo && !migratedFunStatsRef.current) {
+        migratedFunStatsRef.current = true;
+        const localSouv = loadSouvenirs(false);
+        const localLounge = loadLoungeStats(false);
+        const hasMissingSouv = localSouv.some((id) => !serverSouv.includes(id));
+        const hasHigherCount =
+          localLounge.caughtCount > serverLounge.caughtCount ||
+          localLounge.bonkCount > serverLounge.bonkCount ||
+          localLounge.whipCount > serverLounge.whipCount ||
+          localLounge.coaxCount > serverLounge.coaxCount ||
+          localLounge.rallyCount > serverLounge.rallyCount;
+        if (hasMissingSouv || hasHigherCount) {
+          void apiCall('/api/fun-stats', {
+            method: 'POST',
+            body: JSON.stringify({
+              merge: { souvenirs: localSouv, lounge: localLounge },
+            }),
+          }).catch(() => {});
+        }
+      }
+
+      souvenirsRef.current = serverSouv;
+      setSouvenirs(serverSouv);
+      loungeStatsRef.current = serverLounge;
+      setLoungeStats(serverLounge);
+
+      if (!snapshot.isDemo) {
+        saveLoungeStats(serverLounge);
+        try {
+          if (typeof window !== 'undefined' && window.localStorage) {
+            window.localStorage.setItem(SOUVENIR_STORAGE_KEY, JSON.stringify(serverSouv));
+          }
+        } catch {
+          // Ignore storage quota or opaque-origin sandbox restrictions
+        }
+      }
+      return;
+    }
+
     const nextSouv = loadSouvenirs(snapshot.isDemo);
     souvenirsRef.current = nextSouv;
     setSouvenirs(nextSouv);
     const nextStats = loadLoungeStats(snapshot.isDemo);
     loungeStatsRef.current = nextStats;
     setLoungeStats(nextStats);
-  }, [snapshot?.isDemo]);
+  }, [snapshot?.isDemo, snapshot?.funStats, apiCall]);
 
   const tryEarnSouvenir = (id: SouvenirId): { added: boolean; note: string | null } => {
     const isDemo = Boolean(snapshot?.isDemo);
@@ -90,6 +143,10 @@ export const App: React.FC = () => {
     if (res.added) {
       souvenirsRef.current = res.next;
       setSouvenirs(res.next);
+      void apiCall('/api/fun-stats', {
+        method: 'POST',
+        body: JSON.stringify({ earnSouvenir: id }),
+      }).catch(() => {});
       return {
         added: true,
         note: `📖 点亮纪念章：${res.def.icon} ${res.def.title} (${res.next.length}/${SOUVENIR_DEFS.length})`,
@@ -110,6 +167,10 @@ export const App: React.FC = () => {
     const next = recordLoungeStat(kind, loungeStatsRef.current, isDemo);
     loungeStatsRef.current = next;
     setLoungeStats(next);
+    void apiCall('/api/fun-stats', {
+      method: 'POST',
+      body: JSON.stringify({ recordLounge: kind }),
+    }).catch(() => {});
   };
 
   const issueCameraCommand = (kind: CameraCommand['kind'], floor?: DollhouseFloor) => {
@@ -150,6 +211,15 @@ export const App: React.FC = () => {
       studioAudio.setMuted(snapshot.settings.muted);
     }
   }, [snapshot?.settings.muted]);
+
+  useEffect(() => {
+    if (!snapshot) return;
+    const count = snapshot.metrics.attentionRequiredCount;
+    if (count > prevAttentionRef.current) {
+      studioAudio.playTone('alert');
+    }
+    prevAttentionRef.current = count;
+  }, [snapshot?.metrics.attentionRequiredCount]);
 
   useEffect(() => {
     if (!loungeTarget || !snapshot) return;
@@ -306,6 +376,15 @@ export const App: React.FC = () => {
           showToast(mode === 'demo' ? '已进入演示模式（完全隔离，不影响真实数据）' : '已切换回真实运行模式');
         }}
         onUpdateSettings={handleUpdateSettings}
+        onOpenAttention={() => {
+          const hasUnresolvedApprovals = snapshot.approvals.some((a) => !a.resolved);
+          if (hasUnresolvedApprovals) {
+            setBossInitialTab('approvals');
+            setActiveModal('boss');
+          } else {
+            setActiveModal('monitor');
+          }
+        }}
       />
 
       {showLegend && (
@@ -785,6 +864,7 @@ export const App: React.FC = () => {
             setSelected(null);
             triggerLoungeAction(kind, `roster:${rosterId}`);
           }}
+          onToast={showToast}
         />
       )}
 
@@ -792,7 +872,11 @@ export const App: React.FC = () => {
         <BossOfficeModal
           snapshot={snapshot}
           mcpState={mcpState}
-          onClose={() => setActiveModal(null)}
+          initialTab={bossInitialTab}
+          onClose={() => {
+            setActiveModal(null);
+            setBossInitialTab('dispatch');
+          }}
           onCreateTask={async (payload) => {
             const res = await apiCall('/api/tasks', { method: 'POST', body: JSON.stringify(payload) });
             return res?.task?.id ?? null;
@@ -804,6 +888,12 @@ export const App: React.FC = () => {
             } catch (err) {
               showToast(err instanceof Error ? err.message : '派发失败');
             }
+          }}
+          onCancelTask={async (taskId) => {
+            await apiCall(`/api/tasks/${encodeURIComponent(taskId)}`, {
+              method: 'PATCH',
+              body: JSON.stringify({ status: 'cancelled' }),
+            });
           }}
           onDeleteTask={async (taskId) => {
             await apiCall(`/api/tasks/${encodeURIComponent(taskId)}`, { method: 'DELETE' });

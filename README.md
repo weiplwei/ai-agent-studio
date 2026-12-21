@@ -60,14 +60,15 @@ cd ai-agent-studio
   - `HookAdapter`：`POST /api/hooks/event` 接收 Antigravity `hooks.json` 实时事件并去重。
   - `ConversationApiAdapter`：当进程环境变量包含 `ANTIGRAVITY_LS_ADDRESS` 与 `ANTIGRAVITY_CSRF_TOKEN` 时自动对接官方 `ConversationService`。
   - `inspectGitWorkspace`：按项目工作区执行只读 `git status/diff/log` 检查并自动脱敏。
-- **2.5D Q版虚拟工作室**：
-  - 12 个房间（老板办公室、总指挥中心 HQ、会议室、架构设计部、软件开发部、创意设计部、情报研究部、测试与 QA 部、代码审查与安全部、文档与知识部、运维与部署部、温馨休息区）。
-  - 9 种岗位服饰与配饰预设，完整搭载 [lokicorvus/crosspet](https://github.com/lokicorvus/crosspet) 全套 `characters/` 角色立绘与全部换装（`Gemini`、`Claude`、`DeepSeek`、`GPT`、`Kimi`、`Grok`、`GLM`、`豆包`、`千问`、`MiniMax` 及全套多服饰与节日/休息姿态，依 **CC BY-NC-SA 4.0** 协议授权，详见 [THIRD_PARTY_NOTICES.md](file:///d:/AI/AI%20Agent%20Studio/THIRD_PARTY_NOTICES.md)），并保留「矢量 Q版小人」作为可切换外观；支持在「员工与装扮」中直接切换各角色服饰与自定义名称/部门/性格标签。
-  - A* 网格寻路、拖拽平移、滚轮缩放、点击员工打开详情抽屉、父子 Subagent 协同连线。
-  - 昼夜光照（自动/清晨/白昼/傍晚/夜间）、窗外天气（晴朗/樱吹雪/细雨/初雪）、低性能模式（24FPS + 后台降频至 5FPS）、减少动效模式与静音开关。
-- **多模型分工与项目管理**：
-  - 可配置三档模型路由策略（高能力 `pro` / 均衡 `flash` / 快速 `flash_lite`）及重试升级规则（`config/model-routing.default.json`）。
-  - 多项目自动发现、切换、归档与脱敏 JSON 导出；任务依赖管理与并发文件冲突告警。
+- **2.5D Q版虚拟工作室 & 星愿浮岛四区场景**：
+  - **双场景模式**：支持 **2.5D 等距视角**（2.7K 精装手绘背景 / 经典矢量主题 + 12 个功能分区）与 **星愿浮岛（Starlight Dollhouse）四区楼层**（`4F` 星愿天台花园、`3F–1F` 主楼、`B1` 潮玩会所电竞/乒乓/台球/健身、`B2` 星梦宿舍午睡床铺/试衣镜/纪念柜），零角色克隆。
+  - **全套 CrossPet 立绘与萌宠互动**：搭载 [lokicorvus/crosspet](https://github.com/lokicorvus/crosspet) 全部 18 套服饰与休息姿态（`Gemini`、`Claude`、`DeepSeek`、`GPT`、`Kimi`、`Grok`、`GLM`、`豆包`、`千问`、`MiniMax`，依 **CC BY-NC-SA 4.0** 协议授权，详见 [THIRD_PARTY_NOTICES.md](file:///d:/AI/AI%20Agent%20Studio/THIRD_PARTY_NOTICES.md)），保留矢量 Q版回退；配备 8 只高清萌宠（柴犬/二哈/金毛/布偶/三花/蓝猫/橘猫/企鹅），支持拖拽拎起空闲员工跨房跨楼层放置。
+  - **休息区小剧场与跨端纪念册**：触发敲打、上司鞭策、泡面舞、摸头安抚与大喇叭点名时弹出小剧场（可选读取本机表情包目录 `~/Pictures/AI Agent`，仅本地读取不上传）；10 枚娱乐纪念章与休息区互动统计持久化至 `data/fun-stats.json`（Sidecar / MCP App / 浏览器三端自动同步且兼容升级保留，演示模式严格隔离不落盘）。
+  - A* 网格寻路、拖拽平移、滚轮缩放、昼夜光照（自动/清晨/白昼/傍晚/夜间）、窗外天气（晴朗/樱吹雪/细雨/初雪）、低性能模式（24FPS）、减少动效与静音开关。
+- **工程可靠性、监控与安全加固 (v1.0.8)**：
+  - **任务闭环与智能模型分工**：已派发任务（`StudioTask`）与真实会话生命周期双向同步（`awaiting_approval` / `completed` / `failed` / `cancelled`），支持前置依赖选择、队列任务取消、失败重试计数与模型自动升档；提供三档可配置路由策略（`config/model-routing.default.json`）。
+  - **准确监控与排查效率**：按 `stepIndex` 去重累计会话 Token 并单独展示「最新单步上下文占用」；支持被动模式并发文件冲突告警、暂存区（Staged）与工作区（Unstaged）Git Diff 预览与手动刷新、活动时间线按级别/关键词筛选、待处理徽章直达与告警音、会话 ID 与修改文件路径一键复制、展开全部工具调用历史。
+  - **严格安全隔离**：默认仅绑定环回地址（校验 `STUDIO_HOST`），Sidecar 模式对非同源请求与 WebSocket 握手强制校验 `X-Sidecar-Token`，HTML 入口不返回 CORS 头防止泄露 Token；强化脱敏边界（`thinking` 剥离、JWT、带密码连接串 URI 与常见 API Key 前缀）；MCP 资源缓存采用 32MB LRU + `mtimeMs` 校验。
 - **严格隔离的演示模式**：
   - 可一键切换到「演示模式」，带醒目顶部横幅提示，完全隔离于真实数据与磁盘持久化。
 
