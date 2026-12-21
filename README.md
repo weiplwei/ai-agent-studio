@@ -48,7 +48,7 @@ cd ai-agent-studio
 安装后即可告别手动启停脚本：
 - **自动随任务/客户端拉起**：无论是 Antigravity 启动 MCP 服务，还是任意任务触发 `SessionStart` / `PreInvocation` / `PreToolUse` Hook，都会自动在后台拉起 `http://127.0.0.1:4318` 工作室服务（防并发锁 + 严格 fail-open，绝不拖慢 Antigravity）。
 - **随反重力关闭自动退出**：通过 `HostLivenessGuard` 绑定 Antigravity Language Server `/healthz` 与 MCP stdio 通道；当 Antigravity 关闭或禁用插件时，工作室后台服务自动优雅退出，不留孤儿进程。
-- **侧栏与全屏视图**：可在 Antigravity 侧栏「+」菜单或左侧全局导航打开 **AI Agent Studio** MCP App 视图，也可随时用浏览器打开 `http://127.0.0.1:4318`。
+- **侧栏与全屏视图（任务开场自动展开）**：新对话开始执行实际研发、调试或多步骤任务时（纯闲聊/简单问答除外），规则会自动触发一次 `open_studio` 在右侧 Aux Pane 展开 **AI Agent Studio**（同一会话仅自动一次，不重复打扰）；原生 Sidecar 常驻保活（`restart_policy: "always"`），也可随时从侧栏「+」菜单、左侧全局导航或浏览器 `http://127.0.0.1:4318` 打开。
 - 随时可通过 `.\scripts\uninstall-antigravity-plugin.ps1` 干净卸载。
 
 ---

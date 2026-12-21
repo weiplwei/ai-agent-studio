@@ -2,7 +2,7 @@
   "name": "antigravity-studio",
   "displayName": "AI Agent Studio · 反重力 Q版虚拟工作室",
   "description": "2.5D 等距视角多智能体虚拟工作室与 Sidecar 侧栏面板：将 Antigravity 主代理与 Subagents 实时活动转化为可交互的 Q版研发公司（零额外模型消耗）。",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "logo": "assets/logo.svg",
   "author": {
     "name": "weiplwei",

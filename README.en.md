@@ -12,7 +12,7 @@ A living **2.5D isometric multi-agent virtual studio** for Google Antigravity â€
 
 ### Option 1: Install as an Antigravity Plugin (Recommended)
 1. Install via **AGY Market** (search `AI Agent Studio`) or run `.\scripts\install-antigravity-plugin.ps1` on Windows.
-2. Open the **AI Agent Studio** tab from the Aux Pane `+` menu, click the `[AI Agent Studio](sidecar://antigravity-studio/studio/)` link, or run `open_studio`.
+2. Starting a coding, debugging, research, or multi-step task automatically opens the **AI Agent Studio** Aux Pane once per conversation via `open_studio` (native Sidecar keeps `restart_policy: "always"`). You can also open it anytime from the Aux Pane `+` menu or via `[AI Agent Studio](sidecar://antigravity-studio/studio/)`.
 3. Standalone browser access is also available at `http://127.0.0.1:4318` whenever Antigravity or a task is running.
 
 ### Option 2: Run Standalone on Windows

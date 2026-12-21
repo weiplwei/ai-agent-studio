@@ -1,7 +1,7 @@
 {
   "command": "node",
   "args": ["main.mjs"],
-  "restart_policy": "on-failure",
+  "restart_policy": "always",
   "display_name": "AI Agent Studio",
   "description": "2.5D Q-version isometric virtual studio for monitoring Antigravity multi-agent workflows, CrossPet staff, and project progress in the Side Pane.",
   "has_web_ui": true,

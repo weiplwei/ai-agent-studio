@@ -77,7 +77,7 @@ export function useStudioConnection() {
     if (!isIframe || isNativeSidecar) return;
 
     let cancelled = false;
-    const app = new App({ name: 'AI Agent Studio', version: '1.0.8' }, {});
+    const app = new App({ name: 'AI Agent Studio', version: '1.0.9' }, {});
 
     app.ontoolresult = (result) => {
       const sc = result?.structuredContent as { snapshot?: StudioSnapshot } | undefined;
