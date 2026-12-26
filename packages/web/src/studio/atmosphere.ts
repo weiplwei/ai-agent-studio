@@ -188,7 +188,7 @@ export function renderWeather(
   dt = 1 / 60,
 ): void {
   if (weather === 'clear') return;
-  const step = Math.min(2.5, Math.max(0.25, dt * 60));
+  const step = Math.min(6, Math.max(0.25, dt * 60));
   ctx.save();
   for (const p of particles) {
     p.x += (weather === 'rain' ? p.vx * 1.4 : p.vx * 0.5) * step;
@@ -244,11 +244,12 @@ export function renderConfetti(
   pieces: ConfettiPiece[],
   dt = 1 / 60,
 ): ConfettiPiece[] {
-  const step = Math.min(2.5, Math.max(0.25, dt * 60));
+  const step = Math.min(6, Math.max(0.25, dt * 60));
   const alive: ConfettiPiece[] = [];
   for (const c of pieces) {
     c.x += c.vx * step;
-    c.y += c.vy * step;
+    // Exact arithmetic series sum keeps gravity speed consistent at 15 FPS idle pacing.
+    c.y += c.vy * step + (0.12 * step * (step - 1)) / 2;
     c.vy += 0.12 * step;
     c.life -= 0.016 * step;
     if (c.life <= 0) continue;

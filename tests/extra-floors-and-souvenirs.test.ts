@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createDefaultRoster } from '@studio/shared';
+import { createDefaultRoster, VALID_SOUVENIR_IDS } from '@studio/shared';
 import {
   DOLLHOUSE_HQ_NOTE_PORTAL,
   hitTestDollhouseHqNote,
@@ -165,8 +165,11 @@ describe('4-area Starlight Dollhouse split, Roof/Dorm portals & Souvenirs', () =
     expect(getDollhousePetsState('dorm', 1000, false).length).toBe(4);
   });
 
-  it('tracks 10 local souvenirs and strictly isolates demo mode from persistence', () => {
-    expect(SOUVENIR_DEFS.length).toBe(10);
+  it('tracks 12 local souvenirs and strictly isolates demo mode from persistence', () => {
+    expect(SOUVENIR_DEFS.length).toBe(12);
+    for (const def of SOUVENIR_DEFS) {
+      expect(VALID_SOUVENIR_IDS.has(def.id)).toBe(true);
+    }
     expect(loadSouvenirs(true)).toEqual([]);
     const r1 = earnSouvenir([], 'party', true);
     expect(r1.added).toBe(true);
@@ -174,5 +177,10 @@ describe('4-area Starlight Dollhouse split, Roof/Dorm portals & Souvenirs', () =
     const r2 = earnSouvenir(r1.next, 'party', true);
     expect(r2.added).toBe(false);
     expect(r2.next.length).toBe(1);
+    const r3 = earnSouvenir(r2.next, 'pet_carrier', true);
+    expect(r3.added).toBe(true);
+    const r4 = earnSouvenir(r3.next, 'pet_feeder', true);
+    expect(r4.added).toBe(true);
+    expect(r4.next).toEqual(['party', 'pet_carrier', 'pet_feeder']);
   });
 });

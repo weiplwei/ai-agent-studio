@@ -62,8 +62,9 @@ cd ai-agent-studio
   - `inspectGitWorkspace`：按项目工作区执行只读 `git status/diff/log` 检查并自动脱敏。
 - **2.5D Q版虚拟工作室 & 星愿浮岛四区场景**：
   - **双场景模式**：支持 **2.5D 等距视角**（2.7K 精装手绘背景 / 经典矢量主题 + 12 个功能分区）与 **星愿浮岛（Starlight Dollhouse）四区楼层**（`4F` 星愿天台花园、`3F–1F` 主楼、`B1` 潮玩会所电竞/乒乓/台球/健身、`B2` 星梦宿舍午睡床铺/试衣镜/纪念柜），零角色克隆。
-  - **全套 CrossPet 立绘与萌宠互动**：搭载 [lokicorvus/crosspet](https://github.com/lokicorvus/crosspet) 全部 18 套服饰与休息姿态（`Gemini`、`Claude`、`DeepSeek`、`GPT`、`Kimi`、`Grok`、`GLM`、`豆包`、`千问`、`MiniMax`，依 **CC BY-NC-SA 4.0** 协议授权，详见 [THIRD_PARTY_NOTICES.md](file:///d:/AI/AI%20Agent%20Studio/THIRD_PARTY_NOTICES.md)），保留矢量 Q版回退；配备 8 只高清萌宠（柴犬/二哈/金毛/布偶/三花/蓝猫/橘猫/企鹅），支持拖拽拎起空闲员工跨房跨楼层放置。
-  - **休息区小剧场与跨端纪念册**：触发敲打、上司鞭策、泡面舞、摸头安抚与大喇叭点名时弹出小剧场（可选读取本机表情包目录 `~/Pictures/AI Agent`，仅本地读取不上传）；10 枚娱乐纪念章与休息区互动统计持久化至 `data/fun-stats.json`（Sidecar / MCP App / 浏览器三端自动同步且兼容升级保留，演示模式严格隔离不落盘）。
+  - **全套 CrossPet 立绘与萌宠互动**：搭载 [lokicorvus/crosspet](https://github.com/lokicorvus/crosspet) 全部 18 套服饰与休息姿态（`Gemini`、`Claude`、`DeepSeek`、`GPT`、`Kimi`、`Grok`、`GLM`、`豆包`、`千问`、`MiniMax`，依 **CC BY-NC-SA 4.0** 协议授权，详见 [THIRD_PARTY_NOTICES.md](file:///d:/AI/AI%20Agent%20Studio/THIRD_PARTY_NOTICES.md)），保留矢量 Q版回退；配备 8 只高清萌宠（柴犬/二哈/金毛/布偶/三花/蓝猫/橘猫/企鹅），空闲员工与 8 只萌宠均支持拖拽拎起跨房跨楼层放置、摇晃晕乎反馈、投喂专属零食与陪班彩蛋（萌宠位置本地持久化，演示模式严格隔离）。
+  - **休息区小剧场与跨端纪念册**：触发敲打、上司鞭策、泡面舞、摸头安抚与大喇叭点名时弹出小剧场（可选读取本机表情包目录 `~/Pictures/AI Agent`，仅本地读取不上传）；12 枚娱乐纪念章（新增「萌宠搬运工」「金牌铲屎官」）与休息区互动统计持久化至 `data/fun-stats.json`（Sidecar / MCP App / 浏览器三端自动同步且兼容升级保留，演示模式严格隔离不落盘）。
+  - **常驻节能与效率工具 (v1.0.10)**：无本地交互 5 秒自动降频至 15 FPS（隐藏标签页彻底暂停渲染、CSS 动画与轮询，天气/彩带保持真实时间步长）；升级真实父子智能体协作脉冲连线；支持顶部「⚡ 活跃员工」一键轮询聚焦、常用单键快捷键（`F` 聚焦、`R` 居中、`4/3/2/1/B/D/M` 切楼层）以及底部「📷 拍一张」PNG 合影导出。
   - A* 网格寻路、拖拽平移、滚轮缩放、昼夜光照（自动/清晨/白昼/傍晚/夜间）、窗外天气（晴朗/樱吹雪/细雨/初雪）、低性能模式（24FPS）、减少动效与静音开关。
 - **工程可靠性、监控与安全加固 (v1.0.8)**：
   - **任务闭环与智能模型分工**：已派发任务（`StudioTask`）与真实会话生命周期双向同步（`awaiting_approval` / `completed` / `failed` / `cancelled`），支持前置依赖选择、队列任务取消、失败重试计数与模型自动升档；提供三档可配置路由策略（`config/model-routing.default.json`）。

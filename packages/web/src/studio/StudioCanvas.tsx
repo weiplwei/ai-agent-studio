@@ -21,12 +21,23 @@ import {
 } from './room-renderer.js';
 import {
   STUDIO_PETS,
+  clampPetDropPosition,
+  getDefaultPetFloorPos,
   getDollhousePetsState,
+  getIsometricPetsState,
+  getPetAreaLabel,
+  getPetGrabBubble,
+  getPetTreatMeta,
   hitTestDollhousePets,
+  loadPetPlacements,
   pickPetHappyLine,
   renderStudioPetSprite,
+  savePetPlacements,
+  type PetArea,
   type PetId,
+  type PetPlacement,
   type PetRenderInstance,
+  type PetTreatEffect,
 } from './pet-sprites.js';
 import {
   getClubBackdropImage,
@@ -116,6 +127,7 @@ import {
   type WeatherParticle,
 } from './atmosphere.js';
 import { studioAudio } from './audio.js';
+import { runSceneFrames, useScenePace } from './scene-pacing.js';
 
 export interface SelectedEntity {
   rosterId: string | null;
@@ -203,9 +215,20 @@ export type ClubCommandKind =
 
 export interface CameraCommand {
   seq: number;
-  kind: 'reset' | 'zoom_in' | 'zoom_out' | 'floor';
+  kind: 'reset' | 'zoom_in' | 'zoom_out' | 'floor' | 'focus_live' | 'snapshot';
   floor?: DollhouseFloor;
 }
+
+export interface PetSelection {
+  petId: PetId;
+  name: string;
+  species: string;
+  areaLabel: string;
+  isMoved: boolean;
+  hasLiveAgent: boolean;
+}
+
+export type PetCommandKind = 'treat' | 'accompany_live' | 'reset_one' | 'reset_all';
 
 interface StudioCanvasProps {
   snapshot: StudioSnapshot;
@@ -218,7 +241,10 @@ interface StudioCanvasProps {
   onZoomChange?: (zoomPct: number) => void;
   anticCommand?: { seq: number; kind: LoungeActionKind; targetKey?: string } | null;
   clubCommand?: { seq: number; kind: ClubCommandKind; targetKey?: string } | null;
+  petCommand?: { seq: number; kind: PetCommandKind; petId?: PetId } | null;
   onIdleSelect?: (info: IdleActorSelection | null) => void;
+  onPetSelect?: (info: PetSelection | null) => void;
+  onMovedPetsCountChange?: (count: number) => void;
   onAnticTriggered?: (event: AnticTriggerEvent) => void;
   onClubEvent?: (message: string) => void;
   onClubAttendanceChange?: (mode: AreaGatherMode) => void;
@@ -345,7 +371,10 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
   onZoomChange,
   anticCommand,
   clubCommand,
+  petCommand,
   onIdleSelect,
+  onPetSelect,
+  onMovedPetsCountChange,
   onAnticTriggered,
   onClubEvent,
   onClubAttendanceChange,
@@ -354,12 +383,15 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
   onOpenModalRequest,
   onEarnSouvenir,
 }) => {
+  const pace = useScenePace();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const snapshotRef = useRef(snapshot);
   const selectedRef = useRef(selected);
   const activeFloorRef = useRef<DollhouseFloor>(activeFloor);
   const onRequestFloorRef = useRef(onRequestFloor);
   const onIdleSelectRef = useRef(onIdleSelect);
+  const onPetSelectRef = useRef(onPetSelect);
+  const onMovedPetsCountChangeRef = useRef(onMovedPetsCountChange);
   const onAnticTriggeredRef = useRef(onAnticTriggered);
   const onClubEventRef = useRef(onClubEvent);
   const onClubAttendanceChangeRef = useRef(onClubAttendanceChange);
@@ -368,6 +400,8 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
   const onOpenModalRequestRef = useRef(onOpenModalRequest);
   const onEarnSouvenirRef = useRef(onEarnSouvenir);
   const onZoomChangeRef = useRef(onZoomChange);
+  const liveFocusIdxRef = useRef(-1);
+  const flashUntilRef = useRef(0);
   const actorsRef = useRef<Map<string, ActorRuntime>>(new Map());
   const clubStateRef = useRef(createClubState());
   const gatherModeRef = useRef<AreaGatherMode>('auto');
@@ -391,6 +425,8 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
   const clubShuffleOffsetRef = useRef(0);
   const visibleFloorKeysRef = useRef<Set<string> | null>(null);
   const petInteractRef = useRef<Map<PetId, { pettedUntil: number; bubble: string }>>(new Map());
+  const petTreatRef = useRef<Map<PetId, PetTreatEffect>>(new Map());
+  const petPlacementsRef = useRef<Map<PetId, PetPlacement>>(loadPetPlacements(snapshot.isDemo));
   const latestPetsRef = useRef<PetRenderInstance[]>([]);
   const portalHoverRef = useRef<'to_club' | 'to_main' | 'dorm_wardrobe' | 'dorm_souvenir' | 'hq_note' | null>(null);
   const hoveredKeyRef = useRef<string | null>(null);
@@ -419,7 +455,9 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     active: boolean;
     isDragging: boolean;
     pointerId: number | null;
+    targetKind: 'actor' | 'pet' | null;
     actorKey: string | null;
+    petId: PetId | null;
     startX: number;
     startY: number;
     lastX: number;
@@ -438,7 +476,9 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     active: false,
     isDragging: false,
     pointerId: null,
+    targetKind: null,
     actorKey: null,
+    petId: null,
     startX: 0,
     startY: 0,
     lastX: 0,
@@ -463,6 +503,8 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
   activeFloorRef.current = activeFloor;
   onRequestFloorRef.current = onRequestFloor;
   onIdleSelectRef.current = onIdleSelect;
+  onPetSelectRef.current = onPetSelect;
+  onMovedPetsCountChangeRef.current = onMovedPetsCountChange;
   onAnticTriggeredRef.current = onAnticTriggered;
   onClubEventRef.current = onClubEvent;
   onClubAttendanceChangeRef.current = onClubAttendanceChange;
@@ -492,7 +534,158 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     reportZoom(nextCam.zoom);
   }, [resetCameraSeq, snapshot.settings.sceneMode]);
 
-  // Execute external zoom or floor jump commands
+  // Strictly isolate pet placements between live and demo modes
+  useEffect(() => {
+    petPlacementsRef.current = loadPetPlacements(snapshot.isDemo);
+    petTreatRef.current.clear();
+    petInteractRef.current.clear();
+    onMovedPetsCountChangeRef.current?.(petPlacementsRef.current.size);
+    if (grabRef.current.active && grabRef.current.targetKind === 'pet') {
+      grabRef.current.active = false;
+      grabRef.current.isDragging = false;
+      grabRef.current.pointerId = null;
+      grabRef.current.targetKind = null;
+      grabRef.current.petId = null;
+      grabRef.current.hoverDropFloor = null;
+      onGrabbingChangeRef.current?.(null);
+    }
+  }, [snapshot.isDemo]);
+
+  // Cancel any in-progress pet drag if pets or decor props are hidden
+  useEffect(() => {
+    if ((!snapshot.settings.showPet || !snapshot.settings.showDecorProps) && grabRef.current.active && grabRef.current.targetKind === 'pet') {
+      grabRef.current.active = false;
+      grabRef.current.isDragging = false;
+      grabRef.current.pointerId = null;
+      grabRef.current.targetKind = null;
+      grabRef.current.petId = null;
+      grabRef.current.hoverDropFloor = null;
+      onGrabbingChangeRef.current?.(null);
+    }
+  }, [snapshot.settings.showPet, snapshot.settings.showDecorProps]);
+
+  const buildPetSelection = (petId: PetId, fallbackArea?: PetArea): PetSelection | null => {
+    const def = STUDIO_PETS.find((p) => p.id === petId);
+    if (!def) return null;
+    const isDollhouse = (snapshotRef.current.settings.sceneMode ?? 'isometric') === 'dollhouse';
+    const currFloor = activeFloorRef.current;
+    const currArea: PetArea =
+      currFloor === -1 ? 'club' : currFloor === 4 ? 'roof' : currFloor === -2 ? 'dorm' : 'main';
+    const placed = petPlacementsRef.current.get(petId);
+    const hasLiveAgent = Array.from(actorsRef.current.values()).some((a) => a.isLiveBound);
+    const areaLabel = isDollhouse
+      ? placed?.areaLabel ?? getPetAreaLabel(placed?.dhArea ?? fallbackArea ?? currArea)
+      : placed?.isoTx !== undefined
+        ? '自定义位置'
+        : '工作室';
+    return {
+      petId: def.id,
+      name: def.name,
+      species: def.species,
+      areaLabel,
+      isMoved: Boolean(placed),
+      hasLiveAgent,
+    };
+  };
+
+  // Handle pet interaction toolbar actions (treat, accompany live agent, reset one/all)
+  useEffect(() => {
+    if (!petCommand || petCommand.seq <= 0) return;
+    const now = Date.now();
+    const isDemo = snapshotRef.current.isDemo;
+    const isDollhouse = (snapshotRef.current.settings.sceneMode ?? 'isometric') === 'dollhouse';
+
+    if (petCommand.kind === 'reset_all') {
+      petPlacementsRef.current.clear();
+      savePetPlacements(petPlacementsRef.current, isDemo);
+      onMovedPetsCountChangeRef.current?.(0);
+      studioAudio.playTone('drop');
+      onClubEventRef.current?.('🏡 已将全部萌宠送回各自默认巡逻点～');
+      onPetSelectRef.current?.(null);
+      return;
+    }
+
+    if (!petCommand.petId) return;
+    const def = STUDIO_PETS.find((p) => p.id === petCommand.petId);
+    if (!def) return;
+
+    if (petCommand.kind === 'reset_one') {
+      petPlacementsRef.current.delete(def.id);
+      savePetPlacements(petPlacementsRef.current, isDemo);
+      onMovedPetsCountChangeRef.current?.(petPlacementsRef.current.size);
+      studioAudio.playTone('drop');
+      onClubEventRef.current?.(`🏡 ${def.name} 已回到默认巡逻位置～`);
+      onPetSelectRef.current?.(buildPetSelection(def.id));
+      return;
+    }
+
+    if (petCommand.kind === 'treat') {
+      const meta = getPetTreatMeta(def);
+      const line = meta.lines[Math.floor(Math.random() * meta.lines.length)];
+      petTreatRef.current.set(def.id, { until: now + 2800, emoji: meta.emoji });
+      petInteractRef.current.set(def.id, { pettedUntil: now + 2800, bubble: line });
+      studioAudio.playTone('success');
+      onEarnSouvenirRef.current?.('pet_feeder');
+      onClubEventRef.current?.(`${meta.emoji} ${def.name}：${line}`);
+      return;
+    }
+
+    if (petCommand.kind === 'accompany_live') {
+      const liveActor = Array.from(actorsRef.current.values()).find((a) => a.isLiveBound);
+      if (!liveActor) {
+        onClubEventRef.current?.('ℹ️ 当前没有正在真实工作的员工，先摸摸头吧～');
+        return;
+      }
+      if (isDollhouse) {
+        const room =
+          (liveActor.dhRoomId ? getDollhouseRoomById(liveActor.dhRoomId) : null) ??
+          getDollhouseRoomForDepartment(liveActor.department);
+        const anchorX = liveActor.dhInitialized ? liveActor.dhX : room.x + room.w / 2;
+        const anchorY = liveActor.dhInitialized ? liveActor.dhY : room.y + room.h - 24;
+        const safe = clampPetDropPosition('main', anchorX + 42, anchorY, room);
+        const placement: PetPlacement = {
+          ...(petPlacementsRef.current.get(def.id) ?? { petId: def.id }),
+          petId: def.id,
+          dhArea: 'main',
+          dhX: safe.x,
+          dhY: safe.y,
+          dhPatrolX: 10,
+          areaLabel: room.label,
+        };
+        petPlacementsRef.current.set(def.id, placement);
+        savePetPlacements(petPlacementsRef.current, isDemo);
+        onMovedPetsCountChangeRef.current?.(petPlacementsRef.current.size);
+        if (activeFloorRef.current < 0 || activeFloorRef.current > 3) {
+          onRequestFloorRef.current?.(0);
+        }
+      } else {
+        const safe = findNearestWalkable(Math.round(liveActor.tx + 1), Math.round(liveActor.ty), BLOCKED_SET) ?? {
+          tx: Math.round(liveActor.tx),
+          ty: Math.round(liveActor.ty),
+        };
+        const placement: PetPlacement = {
+          ...(petPlacementsRef.current.get(def.id) ?? { petId: def.id }),
+          petId: def.id,
+          isoTx: safe.tx,
+          isoTy: safe.ty,
+          areaLabel: `${liveActor.name} 身边`,
+        };
+        petPlacementsRef.current.set(def.id, placement);
+        savePetPlacements(petPlacementsRef.current, isDemo);
+        onMovedPetsCountChangeRef.current?.(petPlacementsRef.current.size);
+      }
+      petInteractRef.current.set(def.id, {
+        pettedUntil: now + 3000,
+        bubble: `🐾 来给 ${liveActor.name} 陪班加油啦！`,
+      });
+      studioAudio.playTone('drop');
+      onEarnSouvenirRef.current?.('pet_carrier');
+      onClubEventRef.current?.(`🐾 ${def.name} 已飞奔到 ${liveActor.name} 身边陪班啦！`);
+      onPetSelectRef.current?.(buildPetSelection(def.id, 'main'));
+    }
+  }, [petCommand?.seq]);
+
+  // Execute external zoom, floor jump, live focus, or PNG snapshot commands
   useEffect(() => {
     if (!cameraCommand || cameraCommand.seq <= 0) return;
     const canvas = canvasRef.current;
@@ -514,6 +707,68 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         snapshotRef.current.isDemo,
       );
       reportZoom(cameraRef.current.zoom);
+    } else if (cameraCommand.kind === 'focus_live') {
+      const liveActors = Array.from(actorsRef.current.values())
+        .filter((a) => a.isLiveBound)
+        .sort((a, b) => a.key.localeCompare(b.key));
+      if (liveActors.length === 0) {
+        onClubEventRef.current?.('ℹ️ 当前没有活跃中的真实员工可定位');
+        return;
+      }
+      liveFocusIdxRef.current = (liveFocusIdxRef.current + 1) % liveActors.length;
+      const target = liveActors[liveFocusIdxRef.current];
+      const isDollhouse = mode === 'dollhouse';
+      let wx = target.screenX;
+      let wy = target.screenY;
+      if (isDollhouse) {
+        if (target.dhInitialized) {
+          wx = target.dhX;
+          wy = target.dhY;
+        } else {
+          const room =
+            (target.dhRoomId ? getDollhouseRoomById(target.dhRoomId) : null) ??
+            getDollhouseRoomForDepartment(target.department);
+          wx = room.x + room.w / 2;
+          wy = room.y + room.h - 28;
+        }
+      }
+      const nextZoom = Math.max(cameraRef.current.zoom, 1.05);
+      cameraRef.current = {
+        x: -wx * nextZoom,
+        y: -wy * nextZoom + 20,
+        zoom: nextZoom,
+      };
+      reportZoom(nextZoom);
+      onIdleSelectRef.current?.(null);
+      onPetSelectRef.current?.(null);
+      onSelect({ rosterId: target.rosterId, agentId: target.agentId });
+      onClubEventRef.current?.(`⚡ 已定位活跃员工：${target.name} (${liveFocusIdxRef.current + 1}/${liveActors.length})`);
+    } else if (cameraCommand.kind === 'snapshot') {
+      try {
+        canvas.toBlob((blob) => {
+          if (!blob) {
+            onClubEventRef.current?.('⚠️ 当前容器不支持直接导出 PNG 快照');
+            return;
+          }
+          const d = new Date();
+          const pad = (n: number) => String(n).padStart(2, '0');
+          const fileName = `ai-agent-studio-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.png`;
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = fileName;
+          a.style.display = 'none';
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+          flashUntilRef.current = performance.now() + 260;
+          studioAudio.playTone('click');
+          onClubEventRef.current?.(`📷 已保存工作室合影：${fileName}`);
+        }, 'image/png');
+      } catch {
+        onClubEventRef.current?.('⚠️ 导出 PNG 失败（可能受跨域或沙盒限制）');
+      }
     } else {
       const factor = cameraCommand.kind === 'zoom_in' ? 1.15 : 0.87;
       const nextZoom = Math.max(0.26, Math.min(2.1, cameraRef.current.zoom * factor));
@@ -1155,15 +1410,12 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     }
   }, [clubCommand?.seq]);
 
-  // Main render & local movement loop (100% local, zero model tokens)
+  // Canvas resize, ResizeObserver, and wheel zoom listeners (mounted once, independent of scene pace)
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-
-    let rafId = 0;
-    let lastDraw = 0;
 
     const resize = () => {
       const dpr = Math.min(
@@ -1194,18 +1446,43 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => resize()) : null;
     ro?.observe(canvas);
 
-    const tick = (nowMs: number) => {
-      if (document.hidden) {
-        rafId = 0;
-        return;
+    const handleNativeWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const factor = e.deltaY > 0 ? 0.92 : 1.08;
+      const prevZoom = cameraRef.current.zoom;
+      const nextZoom = Math.max(0.26, Math.min(2.1, prevZoom * factor));
+      if (nextZoom !== prevZoom) {
+        const rect = canvas.getBoundingClientRect();
+        const offsetX = e.clientX - rect.left - rect.width / 2;
+        const offsetY = e.clientY - rect.top - rect.height / 2;
+        const scale = nextZoom / prevZoom;
+        cameraRef.current.x = offsetX - (offsetX - cameraRef.current.x) * scale;
+        cameraRef.current.y = offsetY - (offsetY - cameraRef.current.y) * scale;
       }
-      rafId = requestAnimationFrame(tick);
+      cameraRef.current.zoom = nextZoom;
+      reportZoom(nextZoom);
+    };
+    canvas.addEventListener('wheel', handleNativeWheel, { passive: false });
+
+    return () => {
+      canvas.removeEventListener('wheel', handleNativeWheel);
+      window.removeEventListener('resize', resize);
+      ro?.disconnect();
+      resizeFnRef.current = null;
+    };
+  }, []);
+
+  // Main render & local movement loop with idle pacing & hidden pause (100% local, zero model tokens)
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const activeFps = snapshot.settings.lowPerformanceMode ? 24 : 60;
+    return runSceneFrames(pace, activeFps, (nowMs, elapsedMs) => {
       const snap = snapshotRef.current;
-      const targetFps = snap.settings.lowPerformanceMode ? 24 : 60;
-      const minInterval = 1000 / targetFps;
-      if (nowMs - lastDraw < minInterval) return;
-      const dt = Math.min(0.08, (nowMs - lastDraw) / 1000 || 0.016);
-      lastDraw = nowMs;
+      const dt = Math.min(0.08, (elapsedMs || 16) / 1000);
 
       const viewW = canvas.clientWidth;
       const viewH = canvas.clientHeight;
@@ -1911,33 +2188,47 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         queue.push({ kind: 'actor', depth, actor });
       }
       if (snap.settings.showPet && snap.settings.showDecorProps) {
+        const isDraggingPet = gState.active && gState.isDragging && gState.targetKind === 'pet';
         if (isDollhouse) {
           const petMode = isClubFloor ? 'club' : isRoofFloor ? 'roof' : isDormFloor ? 'dorm' : 'main';
-          const dhPets = getDollhousePetsState(petMode, nowMs, snap.settings.reducedMotion);
+          const dhPets = getDollhousePetsState(
+            petMode,
+            nowMs,
+            snap.settings.reducedMotion,
+            petPlacementsRef.current,
+          );
           latestPetsRef.current = dhPets;
           for (const pet of dhPets) {
-            queue.push({ kind: 'studio_pet', depth: pet.y + 1000, pet });
+            const draggedThisPet = isDraggingPet && gState.petId === pet.def.id;
+            const renderPet = draggedThisPet
+              ? { ...pet, x: gState.worldX, y: gState.worldY }
+              : pet;
+            queue.push({
+              kind: 'studio_pet',
+              depth: draggedThisPet ? 99999 : pet.y + 1000,
+              pet: renderPet,
+            });
           }
         } else {
-          const isoPets: PetRenderInstance[] = STUDIO_PETS.map((def) => {
-            const dx = snap.settings.reducedMotion ? 0 : Math.sin(nowMs * 0.0008 + def.isoTile.phase) * def.isoTile.patrolTx;
-            const scr = tileToScreen(def.isoTile.tx + dx, def.isoTile.ty);
-            const bob = snap.settings.reducedMotion ? 0 : Math.abs(Math.sin(nowMs * 0.0045 + def.isoTile.phase)) * -1.6;
-            const vx = snap.settings.reducedMotion ? 1 : Math.cos(nowMs * 0.0008 + def.isoTile.phase);
-            return {
-              def,
-              x: scr.x,
-              y: scr.y,
-              facingRight: vx >= 0,
-              height: 30,
-              bob,
-            };
-          });
+          const isoPets = getIsometricPetsState(
+            nowMs,
+            snap.settings.reducedMotion,
+            tileToScreen,
+            petPlacementsRef.current,
+          );
           latestPetsRef.current = isoPets;
-          isoPets.forEach((pet, i) => {
-            const def = STUDIO_PETS[i];
-            queue.push({ kind: 'studio_pet', depth: def.isoTile.tx + def.isoTile.ty + 1.04, pet });
-          });
+          for (const pet of isoPets) {
+            const draggedThisPet = isDraggingPet && gState.petId === pet.def.id;
+            const renderPet = draggedThisPet
+              ? { ...pet, x: gState.worldX, y: gState.worldY }
+              : pet;
+            const baseDepth = (pet.isoTx ?? pet.def.isoTile.tx) + (pet.isoTy ?? pet.def.isoTile.ty) + 1.04;
+            queue.push({
+              kind: 'studio_pet',
+              depth: draggedThisPet ? 99999 : baseDepth,
+              pet: renderPet,
+            });
+          }
         }
       } else {
         latestPetsRef.current = [];
@@ -1982,6 +2273,9 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           renderGlassTileSegment(ctx, node.seg);
         } else if (node.kind === 'studio_pet') {
           const pInfo = petInteractRef.current.get(node.pet.def.id);
+          const pTreat = petTreatRef.current.get(node.pet.def.id) ?? null;
+          const isPetDragged =
+            gState.active && gState.isDragging && gState.targetKind === 'pet' && gState.petId === node.pet.def.id;
           renderStudioPetSprite(
             ctx,
             node.pet,
@@ -1989,6 +2283,16 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
             snap.settings.reducedMotion,
             pInfo?.pettedUntil ?? 0,
             pInfo?.bubble ?? null,
+            isPetDragged
+              ? {
+                  active: true,
+                  swingRad: gState.swingRad,
+                  liftPx: 22,
+                  dizzy: gState.dizzy,
+                  bubbleText: getPetGrabBubble(node.pet.def, gState.dizzy),
+                }
+              : null,
+            pTreat,
           );
         } else {
           const a = node.actor;
@@ -2076,25 +2380,46 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         if (a.agentId) actorByAgentId.set(a.agentId, a);
       }
       ctx.save();
-      ctx.setLineDash([5, 4]);
-      ctx.strokeStyle = 'rgba(224, 122, 95, 0.7)';
-      ctx.lineWidth = 2;
       for (const actor of sortedActors) {
-        if (actor.isLiveBound && actor.parentId) {
-          const parentActor = actorByAgentId.get(actor.parentId);
-          if (parentActor) {
-            const pPos = getActorDrawPos(parentActor);
-            const aPos = getActorDrawPos(actor);
-            ctx.beginPath();
-            ctx.moveTo(pPos.x, pPos.y - 22);
-            ctx.quadraticCurveTo(
-              (pPos.x + aPos.x) / 2,
-              Math.min(pPos.y, aPos.y) - 56,
-              aPos.x,
-              aPos.y - 22,
-            );
-            ctx.stroke();
-          }
+        if (!actor.parentId) continue;
+        const parentActor = actorByAgentId.get(actor.parentId);
+        if (!parentActor || (!actor.isLiveBound && !parentActor.isLiveBound)) continue;
+        const pPos = getActorDrawPos(parentActor);
+        const aPos = getActorDrawPos(actor);
+        const x0 = pPos.x;
+        const y0 = pPos.y - 26;
+        const x2 = aPos.x;
+        const y2 = aPos.y - 26;
+        const cx = (x0 + x2) / 2;
+        const cy = Math.min(y0, y2) - 46;
+        const arcColor =
+          actor.workState === 'awaiting_approval'
+            ? 'rgba(233, 168, 59, 0.85)'
+            : actor.workState === 'error'
+              ? 'rgba(224, 100, 80, 0.85)'
+              : 'rgba(91, 142, 125, 0.78)';
+        ctx.setLineDash([6, 4]);
+        ctx.strokeStyle = arcColor;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.quadraticCurveTo(cx, cy, x2, y2);
+        ctx.stroke();
+
+        if (!snap.settings.reducedMotion && !snap.settings.lowPerformanceMode) {
+          const t = ((nowMs * 0.00055) + actor.phaseOffsetMs * 0.001) % 1;
+          const inv = 1 - t;
+          const px = inv * inv * x0 + 2 * inv * t * cx + t * t * x2;
+          const py = inv * inv * y0 + 2 * inv * t * cy + t * t * y2;
+          ctx.setLineDash([]);
+          ctx.fillStyle = arcColor;
+          ctx.beginPath();
+          ctx.arc(px, py, 3.8, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+          ctx.beginPath();
+          ctx.arc(px, py, 1.8, 0, Math.PI * 2);
+          ctx.fill();
         }
       }
       ctx.restore();
@@ -2204,43 +2529,17 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
       if (confettiRef.current.length > 0) {
         confettiRef.current = renderConfetti(ctx, confettiRef.current, dt);
       }
-    };
 
-    const handleVisibilityChange = () => {
-      if (!document.hidden && !rafId) {
-        lastDraw = performance.now();
-        rafId = requestAnimationFrame(tick);
+      // Soft camera shutter flash after exporting a PNG snapshot
+      if (flashUntilRef.current > nowMs) {
+        const remain = (flashUntilRef.current - nowMs) / 260;
+        ctx.save();
+        ctx.fillStyle = `rgba(255, 252, 245, ${Math.min(0.55, remain * 0.55)})`;
+        ctx.fillRect(0, 0, viewW, viewH);
+        ctx.restore();
       }
-    };
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-
-    const handleNativeWheel = (e: WheelEvent) => {
-      e.preventDefault();
-      const factor = e.deltaY > 0 ? 0.92 : 1.08;
-      const prevZoom = cameraRef.current.zoom;
-      const nextZoom = Math.max(0.26, Math.min(2.1, prevZoom * factor));
-      if (nextZoom !== prevZoom) {
-        const rect = canvas.getBoundingClientRect();
-        const offsetX = e.clientX - rect.left - rect.width / 2;
-        const offsetY = e.clientY - rect.top - rect.height / 2;
-        const scale = nextZoom / prevZoom;
-        cameraRef.current.x = offsetX - (offsetX - cameraRef.current.x) * scale;
-        cameraRef.current.y = offsetY - (offsetY - cameraRef.current.y) * scale;
-      }
-      cameraRef.current.zoom = nextZoom;
-      reportZoom(nextZoom);
-    };
-    canvas.addEventListener('wheel', handleNativeWheel, { passive: false });
-
-    rafId = requestAnimationFrame(tick);
-    return () => {
-      if (rafId) cancelAnimationFrame(rafId);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      canvas.removeEventListener('wheel', handleNativeWheel);
-      window.removeEventListener('resize', resize);
-      ro?.disconnect();
-    };
-  }, []);
+    });
+  }, [pace, snapshot.settings.lowPerformanceMode]);
 
   const clientToWorldPos = (clientX: number, clientY: number): { worldX: number; worldY: number } | null => {
     const canvas = canvasRef.current;
@@ -2303,7 +2602,9 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         active: true,
         isDragging: false,
         pointerId: e.pointerId,
+        targetKind: 'actor',
         actorKey: hit.key,
+        petId: null,
         startX: e.clientX,
         startY: e.clientY,
         lastX: e.clientX,
@@ -2322,6 +2623,40 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
       return;
     }
 
+    if (
+      !hit &&
+      world &&
+      snapshotRef.current.settings.showPet &&
+      snapshotRef.current.settings.showDecorProps
+    ) {
+      const petHit = hitTestDollhousePets(latestPetsRef.current, world.worldX, world.worldY);
+      if (petHit) {
+        grabRef.current = {
+          active: true,
+          isDragging: false,
+          pointerId: e.pointerId,
+          targetKind: 'pet',
+          actorKey: null,
+          petId: petHit.def.id,
+          startX: e.clientX,
+          startY: e.clientY,
+          lastX: e.clientX,
+          lastVxSign: 0,
+          lastTime: performance.now(),
+          worldX: petHit.x,
+          worldY: petHit.y,
+          swingRad: 0,
+          shakeEnergy: 0,
+          dizzy: false,
+          hoverRoomId: null,
+          hoverExtraSlotIdx: null,
+          hoverDropFloor: null,
+          hoverTile: null,
+        };
+        return;
+      }
+    }
+
     dragRef.current = {
       active: true,
       moved: false,
@@ -2337,13 +2672,22 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     const g = grabRef.current;
     if (g.active && g.pointerId === e.pointerId) {
       const dist = Math.hypot(e.clientX - g.startX, e.clientY - g.startY);
-      const actor = g.actorKey ? actorsRef.current.get(g.actorKey) : undefined;
-      if (!g.isDragging && dist >= 6 && actor) {
+      const isPetTarget = g.targetKind === 'pet';
+      const actor = !isPetTarget && g.actorKey ? actorsRef.current.get(g.actorKey) : undefined;
+      const petDef = isPetTarget && g.petId ? STUDIO_PETS.find((p) => p.id === g.petId) : undefined;
+      if (!g.isDragging && dist >= 6 && (actor || petDef)) {
         g.isDragging = true;
-        clearAnticOnLiveBind(actorsRef.current, actor.key);
-        actor.path = [];
-        onIdleSelectRef.current?.(null);
-        onGrabbingChangeRef.current?.({ actorKey: actor.key, actorName: actor.name, hoverDropFloor: null });
+        if (actor) {
+          clearAnticOnLiveBind(actorsRef.current, actor.key);
+          actor.path = [];
+          onIdleSelectRef.current?.(null);
+          onPetSelectRef.current?.(null);
+          onGrabbingChangeRef.current?.({ actorKey: actor.key, actorName: actor.name, hoverDropFloor: null });
+        } else if (petDef) {
+          onIdleSelectRef.current?.(null);
+          onPetSelectRef.current?.(null);
+          onGrabbingChangeRef.current?.({ actorKey: `pet:${petDef.id}`, actorName: petDef.name, hoverDropFloor: null });
+        }
         studioAudio.playTone('grab');
         e.currentTarget.style.cursor = 'grabbing';
       }
@@ -2356,9 +2700,13 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
                 ?.closest('[data-drop-floor]')
             : null;
         const hoverDropFloor = dropEl?.getAttribute('data-drop-floor') ?? null;
-        if (actor && hoverDropFloor !== g.hoverDropFloor) {
+        if ((actor || petDef) && hoverDropFloor !== g.hoverDropFloor) {
           g.hoverDropFloor = hoverDropFloor;
-          onGrabbingChangeRef.current?.({ actorKey: actor.key, actorName: actor.name, hoverDropFloor });
+          onGrabbingChangeRef.current?.({
+            actorKey: actor ? actor.key : `pet:${petDef!.id}`,
+            actorName: actor ? actor.name : petDef!.name,
+            hoverDropFloor,
+          });
         }
         const world = clientToWorldPos(e.clientX, e.clientY);
         if (world) {
@@ -2391,7 +2739,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
             g.hoverRoomId = hitTestClubRoom(world.worldX, world.worldY)?.id ?? null;
             g.hoverExtraSlotIdx = null;
             g.hoverTile = null;
-          } else if (isRoofFloor || isDormFloor) {
+          } else if (!isPetTarget && (isRoofFloor || isDormFloor)) {
             g.hoverRoomId = null;
             g.hoverExtraSlotIdx = hitTestExtraFloorSlot(
               isRoofFloor ? ROOF_SLOTS : DORM_SLOTS,
@@ -2399,15 +2747,19 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
               world.worldY,
             );
             g.hoverTile = null;
-          } else if (isDollhouse) {
+          } else if (isDollhouse && !isRoofFloor && !isDormFloor) {
             g.hoverRoomId = hitTestDollhouseRoom(world.worldX, world.worldY)?.id ?? null;
             g.hoverExtraSlotIdx = null;
             g.hoverTile = null;
-          } else {
+          } else if (!isDollhouse) {
             const raw = screenToTile(world.worldX, world.worldY);
             g.hoverTile = findNearestWalkable(Math.round(raw.x), Math.round(raw.y), BLOCKED_SET);
             g.hoverRoomId = null;
             g.hoverExtraSlotIdx = null;
+          } else {
+            g.hoverRoomId = null;
+            g.hoverExtraSlotIdx = null;
+            g.hoverTile = null;
           }
         }
       }
@@ -2496,7 +2848,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     portalHoverRef.current = null;
 
     if (worldHover && hitTestDollhousePets(latestPetsRef.current, worldHover.worldX, worldHover.worldY)) {
-      e.currentTarget.style.cursor = 'pointer';
+      e.currentTarget.style.cursor = 'grab';
     } else {
       e.currentTarget.style.cursor = '';
     }
@@ -2510,10 +2862,176 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
       g.active = false;
       g.isDragging = false;
       g.pointerId = null;
+      g.targetKind = null;
       g.actorKey = null;
+      g.petId = null;
       g.hoverExtraSlotIdx = null;
       g.hoverDropFloor = null;
       e.currentTarget.releasePointerCapture?.(e.pointerId);
+
+      if (snapshotGrab.targetKind === 'pet' && snapshotGrab.petId) {
+        const petDef = STUDIO_PETS.find((p) => p.id === snapshotGrab.petId);
+        const now = Date.now();
+        const isDemo = snapshotRef.current.isDemo;
+        const isDollhouse = (snapshotRef.current.settings.sceneMode ?? 'isometric') === 'dollhouse';
+        const currFloor = activeFloorRef.current;
+        const currArea: PetArea =
+          currFloor === -1 ? 'club' : currFloor === 4 ? 'roof' : currFloor === -2 ? 'dorm' : 'main';
+
+        if (!wasDragging) {
+          if (petDef) {
+            const line = pickPetHappyLine(petDef);
+            petInteractRef.current.set(petDef.id, {
+              pettedUntil: now + 2600,
+              bubble: line,
+            });
+            studioAudio.playTone('coax');
+            onEarnSouvenirRef.current?.('pet');
+            onIdleSelectRef.current?.(null);
+            onSelect(null);
+            onPetSelectRef.current?.(buildPetSelection(petDef.id, currArea));
+            onClubEventRef.current?.(`🐾 ${petDef.name}：${line}`);
+          }
+          e.currentTarget.style.cursor = 'grab';
+          return;
+        }
+
+        onGrabbingChangeRef.current?.(null);
+        if (petDef) {
+          const dropEl =
+            typeof document.elementsFromPoint === 'function'
+              ? document
+                  .elementsFromPoint(e.clientX, e.clientY)
+                  .find((el) => el.closest?.('[data-drop-floor]'))
+                  ?.closest('[data-drop-floor]')
+              : null;
+          const dropTarget = dropEl?.getAttribute('data-drop-floor');
+          if (isDollhouse && dropTarget) {
+            const petFloorTargets: Record<string, { area: PetArea; roomId?: string; label: string }> = {
+              roof: { area: 'roof', label: '☁️ 星愿天台花园' },
+              club: { area: 'club', label: '🎮 B1 潮玩会所' },
+              dorm: { area: 'dorm', label: '🛏️ B2 星梦宿舍' },
+              main: { area: 'main', label: '🏛️ 主楼' },
+              '3': { area: 'main', roomId: 'dh-hq', label: '3F 总指挥室 HQ' },
+              '2': { area: 'main', roomId: 'dh-eng', label: '2F 软件开发' },
+              '1': { area: 'main', roomId: 'dh-lounge', label: '1F 休息区' },
+            };
+            const dest = petFloorTargets[dropTarget];
+            if (dest) {
+              let destX: number;
+              let destY: number;
+              if (dest.roomId) {
+                const room = getDollhouseRoomById(dest.roomId) ?? getDollhouseRoomForDepartment('lounge');
+                const safe = clampPetDropPosition('main', room.x + room.w / 2, room.y + room.h - 22, room);
+                destX = safe.x;
+                destY = safe.y;
+              } else {
+                const defPos = getDefaultPetFloorPos(petDef, dest.area);
+                destX = defPos.baseX;
+                destY = defPos.baseY;
+              }
+              const placement: PetPlacement = {
+                ...(petPlacementsRef.current.get(petDef.id) ?? { petId: petDef.id }),
+                petId: petDef.id,
+                dhArea: dest.area,
+                dhX: destX,
+                dhY: destY,
+                dhPatrolX: 16,
+                areaLabel: dest.label,
+              };
+              petPlacementsRef.current.set(petDef.id, placement);
+              savePetPlacements(petPlacementsRef.current, isDemo);
+              onMovedPetsCountChangeRef.current?.(petPlacementsRef.current.size);
+              petInteractRef.current.set(petDef.id, {
+                pettedUntil: now + 2600,
+                bubble: snapshotGrab.dizzy ? '😵 转晕落地，晃了晃小脑袋！' : `🐾 来到「${dest.label}」啦～`,
+              });
+              onEarnSouvenirRef.current?.('pet_carrier');
+              studioAudio.playTone('drop');
+              onClubEventRef.current?.(`🐾 已把 ${petDef.name} 抱到「${dest.label}」啦！`);
+              e.currentTarget.style.cursor = 'grab';
+              return;
+            }
+          }
+
+          let landX = snapshotGrab.worldX;
+          let landY = snapshotGrab.worldY;
+          let areaLabel = isDollhouse ? getPetAreaLabel(currArea) : '自定义位置';
+          if (isDollhouse) {
+            const hitRoom = currArea === 'main' ? hitTestDollhouseRoom(landX, landY) : null;
+            const safe = clampPetDropPosition(currArea, landX, landY, hitRoom);
+            landX = safe.x;
+            landY = safe.y;
+            if (hitRoom) areaLabel = hitRoom.label;
+            const placement: PetPlacement = {
+              ...(petPlacementsRef.current.get(petDef.id) ?? { petId: petDef.id }),
+              petId: petDef.id,
+              dhArea: currArea,
+              dhX: safe.x,
+              dhY: safe.y,
+              dhPatrolX: 14,
+              areaLabel,
+            };
+            petPlacementsRef.current.set(petDef.id, placement);
+            savePetPlacements(petPlacementsRef.current, isDemo);
+            onMovedPetsCountChangeRef.current?.(petPlacementsRef.current.size);
+          } else {
+            const raw = screenToTile(landX, landY);
+            const safe = findNearestWalkable(Math.round(raw.x), Math.round(raw.y), BLOCKED_SET) ?? {
+              tx: Math.round(petDef.isoTile.tx),
+              ty: Math.round(petDef.isoTile.ty),
+            };
+            const scr = tileToScreen(safe.tx, safe.ty);
+            landX = scr.x;
+            landY = scr.y;
+            const placement: PetPlacement = {
+              ...(petPlacementsRef.current.get(petDef.id) ?? { petId: petDef.id }),
+              petId: petDef.id,
+              isoTx: safe.tx,
+              isoTy: safe.ty,
+              areaLabel,
+            };
+            petPlacementsRef.current.set(petDef.id, placement);
+            savePetPlacements(petPlacementsRef.current, isDemo);
+            onMovedPetsCountChangeRef.current?.(petPlacementsRef.current.size);
+          }
+
+          // Companion easter egg: detect nearest visible actor within 95px
+          const vis = visibleFloorKeysRef.current;
+          let nearestActor: ActorRuntime | null = null;
+          let nearestDist = 95;
+          for (const candidate of actorsRef.current.values()) {
+            if (isDollhouse && vis && !vis.has(candidate.key)) continue;
+            const ax = isDollhouse ? candidate.dhX : candidate.screenX;
+            const ay = isDollhouse ? candidate.dhY : candidate.screenY;
+            const d = Math.hypot(ax - landX, ay - landY);
+            if (d <= nearestDist) {
+              nearestDist = d;
+              nearestActor = candidate;
+            }
+          }
+
+          let bubble: string;
+          if (nearestActor && !nearestActor.wantLounge) {
+            bubble = `🐾 来给 ${nearestActor.name} 陪班加油啦！`;
+          } else if (nearestActor && isDollhouse && currArea === 'dorm' && nearestActor.extraSlot?.isSleeping) {
+            bubble = `💤 蜷在 ${nearestActor.name} 床边一起打盹～`;
+          } else if (snapshotGrab.dizzy) {
+            bubble = '😵 转晕落地，晃了晃小脑袋！';
+          } else {
+            bubble = pickPetHappyLine(petDef);
+          }
+          petInteractRef.current.set(petDef.id, {
+            pettedUntil: now + 2800,
+            bubble,
+          });
+          onEarnSouvenirRef.current?.('pet_carrier');
+          studioAudio.playTone('drop');
+          onClubEventRef.current?.(`🐾 ${petDef.name}：${bubble}`);
+        }
+        e.currentTarget.style.cursor = 'grab';
+        return;
+      }
 
       if (wasDragging) {
         onGrabbingChangeRef.current?.(null);
@@ -2812,6 +3330,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
       const supPreview = selectWhipSupervisor(hit.key, hit.appearance.crosspetId, idleCandidates);
 
       onSelect(null);
+      onPetSelectRef.current?.(null);
       onIdleSelectRef.current?.({
         key: hit.key,
         rosterId: hit.rosterId,
@@ -2826,6 +3345,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     } else if (hit) {
       studioAudio.playTone('click');
       onIdleSelectRef.current?.(null);
+      onPetSelectRef.current?.(null);
       onSelect({ rosterId: hit.rosterId, agentId: hit.agentId });
     } else if (worldClick) {
       const petHit = hitTestDollhousePets(latestPetsRef.current, worldClick.worldX, worldClick.worldY);
@@ -2839,13 +3359,16 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         onEarnSouvenirRef.current?.('pet');
         onIdleSelectRef.current?.(null);
         onSelect(null);
+        onPetSelectRef.current?.(buildPetSelection(petHit.def.id));
         onClubEventRef.current?.(`🐾 ${petHit.def.name}：${line}`);
       } else {
         onIdleSelectRef.current?.(null);
+        onPetSelectRef.current?.(null);
         onSelect(null);
       }
     } else {
       onIdleSelectRef.current?.(null);
+      onPetSelectRef.current?.(null);
       onSelect(null);
     }
   };
@@ -2864,7 +3387,9 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         grabRef.current.active = false;
         grabRef.current.isDragging = false;
         grabRef.current.pointerId = null;
+        grabRef.current.targetKind = null;
         grabRef.current.actorKey = null;
+        grabRef.current.petId = null;
         grabRef.current.hoverExtraSlotIdx = null;
         grabRef.current.hoverDropFloor = null;
         onGrabbingChangeRef.current?.(null);

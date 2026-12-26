@@ -5,8 +5,12 @@ import {
   type CameraCommand,
   type ClubCommandKind,
   type IdleActorSelection,
+  type PetCommandKind,
+  type PetSelection,
   type SelectedEntity,
 } from './studio/StudioCanvas.js';
+import { STUDIO_PETS, getPetTreatMeta, type PetId } from './studio/pet-sprites.js';
+import { paceSceneAnimations, useScenePace } from './studio/scene-pacing.js';
 import type { AreaGatherMode, DollhouseArea, DollhouseFloor } from './studio/dollhouse-scene.js';
 import {
   SOUVENIR_DEFS,
@@ -36,9 +40,18 @@ import { CustomizeModal } from './components/CustomizeModal.js';
 import { LoungeTheaterPopup, type LoungeTheaterScene } from './components/LoungeTheaterPopup.js';
 
 export const App: React.FC = () => {
+  const pace = useScenePace();
+  const viewportRef = React.useRef<HTMLElement | null>(null);
   const { snapshot, connected, error, mcpState, apiCall, queryApi } = useStudioConnection();
   const [selected, setSelected] = useState<SelectedEntity | null>(null);
   const [loungeTarget, setLoungeTarget] = useState<IdleActorSelection | null>(null);
+  const [petTarget, setPetTarget] = useState<PetSelection | null>(null);
+  const [movedPetsCount, setMovedPetsCount] = useState(0);
+  const [petCommand, setPetCommand] = useState<{
+    seq: number;
+    kind: PetCommandKind;
+    petId?: PetId;
+  } | null>(null);
   const [anticCommand, setAnticCommand] = useState<{
     seq: number;
     kind: LoungeActionKind;
@@ -187,10 +200,80 @@ export const App: React.FC = () => {
     setClubCommand((prev) => ({ seq: (prev?.seq ?? 0) + 1, kind, targetKey }));
   };
 
+  const triggerPetAction = (kind: PetCommandKind, petId?: PetId) => {
+    setPetCommand((prev) => ({ seq: (prev?.seq ?? 0) + 1, kind, petId }));
+  };
+
+  const handleFocusLive = () => {
+    if (!snapshot || snapshot.metrics.activeAgentsCount <= 0) {
+      showToast('ℹ️ 当前没有活跃中的真实员工可定位');
+      return;
+    }
+    if ((snapshot.settings.sceneMode ?? 'isometric') === 'dollhouse' && (activeFloor < 0 || activeFloor > 3)) {
+      setActiveFloor(0);
+    }
+    issueCameraCommand('focus_live');
+  };
+
   const callAllToClub = () => {
     triggerClubAction('call_all');
     issueCameraCommand('floor', -1);
   };
+
+  const hasSnapshot = Boolean(snapshot);
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    return paceSceneAnimations(el, pace);
+  }, [pace, hasSnapshot]);
+
+  useEffect(() => {
+    if (!snapshot) return;
+    if (!snapshot.settings.showPet || !snapshot.settings.showDecorProps) {
+      setPetTarget(null);
+    }
+  }, [snapshot?.settings.showPet, snapshot?.settings.showDecorProps]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!snapshot || activeModal !== null) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const key = e.key.toLowerCase();
+      if (key === 'r') {
+        e.preventDefault();
+        setActiveFloor(0);
+        setResetCameraSeq((n) => n + 1);
+      } else if (key === 'f') {
+        e.preventDefault();
+        if (snapshot.metrics.activeAgentsCount > 0) {
+          if ((snapshot.settings.sceneMode ?? 'isometric') === 'dollhouse' && (activeFloor < 0 || activeFloor > 3)) {
+            setActiveFloor(0);
+          }
+          issueCameraCommand('focus_live');
+        }
+      } else if ((snapshot.settings.sceneMode ?? 'isometric') === 'dollhouse') {
+        if (key === '4') issueCameraCommand('floor', 4);
+        else if (key === '0' || key === 'm') issueCameraCommand('floor', 0);
+        else if (key === '3') issueCameraCommand('floor', 3);
+        else if (key === '2') issueCameraCommand('floor', 2);
+        else if (key === '1') issueCameraCommand('floor', 1);
+        else if (key === 'b') issueCameraCommand('floor', -1);
+        else if (key === 'd') issueCameraCommand('floor', -2);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [snapshot?.settings.sceneMode, snapshot?.metrics.activeAgentsCount, activeModal, activeFloor, hasSnapshot]);
 
   useEffect(() => {
     if (!toast) return;
@@ -274,7 +357,7 @@ export const App: React.FC = () => {
   }
 
   return (
-    <main className="studio-viewport">
+    <main className="studio-viewport" ref={viewportRef}>
       <StudioCanvas
         snapshot={snapshot}
         selected={selected}
@@ -286,7 +369,10 @@ export const App: React.FC = () => {
         onZoomChange={setZoomPct}
         anticCommand={anticCommand}
         clubCommand={clubCommand}
+        petCommand={petCommand}
         onIdleSelect={setLoungeTarget}
+        onPetSelect={setPetTarget}
+        onMovedPetsCountChange={setMovedPetsCount}
         onClubEvent={(msg) => showToast(msg)}
         onClubAttendanceChange={setClubAttendance}
         onAreaCountsChange={setAreaCounts}
@@ -373,9 +459,11 @@ export const App: React.FC = () => {
           await apiCall('/api/mode', { method: 'POST', body: JSON.stringify({ mode }) });
           setSelected(null);
           setLoungeTarget(null);
+          setPetTarget(null);
           showToast(mode === 'demo' ? '已进入演示模式（完全隔离，不影响真实数据）' : '已切换回真实运行模式');
         }}
         onUpdateSettings={handleUpdateSettings}
+        onFocusLive={handleFocusLive}
         onOpenAttention={() => {
           const hasUnresolvedApprovals = snapshot.approvals.some((a) => !a.resolved);
           if (hasUnresolvedApprovals) {
@@ -390,7 +478,7 @@ export const App: React.FC = () => {
       {showLegend && (
         <div className="legend-chip">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-            <span><strong>操作提示：</strong>拖动抓小人 · 点空白拖视角 · 滚轮缩放</span>
+            <span><strong>操作提示：</strong>拖动抓员工/萌宠 · 点空白拖视角 · 滚轮缩放</span>
             <button
               type="button"
               aria-label="关闭操作提示"
@@ -421,8 +509,8 @@ export const App: React.FC = () => {
           data-carrying={Boolean(grabbingActor)}
         >
           {([
-            [4, '☁️', 'roof', areaCounts.roof, '星愿天台花园（可拖入空闲员工）'],
-            [0, '🏛️', 'main', areaCounts.main, '整栋浮岛主楼（可拖入空闲员工）'],
+            [4, '☁️', 'roof', areaCounts.roof, '星愿天台花园（可拖入空闲员工或萌宠 · 快捷键 4）'],
+            [0, '🏛️', 'main', areaCounts.main, '整栋浮岛主楼（可拖入空闲员工或萌宠 · 快捷键 M）'],
           ] as Array<[DollhouseFloor, string, string, number, string]>).map(([fl, label, dropKey, cnt, tip]) => (
             <button
               key={fl}
@@ -460,7 +548,7 @@ export const App: React.FC = () => {
             type="button"
             data-drop-floor="club"
             data-drop-hover={grabbingActor?.hoverDropFloor === 'club' ? 'true' : undefined}
-            title="B1 潮玩会所（电竞/乒乓/台球/健身 · 可拖入空闲员工）"
+            title="B1 潮玩会所（电竞/乒乓/台球/健身 · 可拖入空闲员工或萌宠 · 快捷键 B）"
             className={`cozy-btn ${activeFloor === -1 ? 'primary' : ''}`}
             style={{ padding: '5px 8px', justifyContent: 'center' }}
             onClick={() => issueCameraCommand('floor', -1)}
@@ -471,7 +559,7 @@ export const App: React.FC = () => {
             type="button"
             data-drop-floor="dorm"
             data-drop-hover={grabbingActor?.hoverDropFloor === 'dorm' ? 'true' : undefined}
-            title="B2 星梦宿舍（午睡床铺/试衣镜/纪念柜 · 可拖入空闲员工）"
+            title="B2 星梦宿舍（午睡床铺/试衣镜/纪念柜 · 可拖入空闲员工或萌宠 · 快捷键 D）"
             className={`cozy-btn ${activeFloor === -2 ? 'primary' : ''}`}
             style={{ padding: '5px 8px', justifyContent: 'center' }}
             onClick={() => issueCameraCommand('floor', -2)}
@@ -675,8 +763,67 @@ export const App: React.FC = () => {
         </div>
       )}
 
+      {petTarget && !selected && !loungeTarget && (() => {
+        const petDef = STUDIO_PETS.find((p) => p.id === petTarget.petId);
+        const treatMeta = petDef ? getPetTreatMeta(petDef) : null;
+        const hasLive = snapshot.metrics.activeAgentsCount > 0;
+        return (
+          <div className="lounge-action-bar" role="toolbar" aria-label="萌宠互动">
+            <span className="lounge-target-pill">
+              🐾 <strong>{petTarget.name}</strong>
+              <span style={{ opacity: 0.72, marginLeft: 5 }}>· {petTarget.areaLabel}</span>
+            </span>
+            {treatMeta && (
+              <button
+                type="button"
+                className="cozy-btn coral"
+                onClick={() => triggerPetAction('treat', petTarget.petId)}
+              >
+                {treatMeta.buttonLabel}
+              </button>
+            )}
+            {hasLive && (
+              <button
+                type="button"
+                className="cozy-btn primary"
+                onClick={() => triggerPetAction('accompany_live', petTarget.petId)}
+              >
+                💼 派去陪班
+              </button>
+            )}
+            {petTarget.isMoved && (
+              <button
+                type="button"
+                className="cozy-btn"
+                onClick={() => triggerPetAction('reset_one', petTarget.petId)}
+              >
+                🏡 送回原位
+              </button>
+            )}
+            {movedPetsCount > 0 && (
+              <button
+                type="button"
+                className="cozy-btn"
+                onClick={() => triggerPetAction('reset_all')}
+              >
+                🧹 全部归位 ({movedPetsCount})
+              </button>
+            )}
+            <button
+              type="button"
+              className="cozy-btn"
+              aria-label="收起萌宠互动条"
+              onClick={() => setPetTarget(null)}
+            >
+              ✕
+            </button>
+          </div>
+        );
+      })()}
+
       {!loungeTarget &&
         !selected &&
+        !petTarget &&
         (snapshot.settings.sceneMode ?? 'isometric') === 'dollhouse' &&
         activeFloor === -1 && (
           <div className="lounge-action-bar" role="toolbar" aria-label="B1 潮玩会所互动">
@@ -743,6 +890,7 @@ export const App: React.FC = () => {
 
       {!loungeTarget &&
         !selected &&
+        !petTarget &&
         (snapshot.settings.sceneMode ?? 'isometric') === 'dollhouse' &&
         activeFloor === 4 && (
           <div className="lounge-action-bar" role="toolbar" aria-label="星愿天台花园互动">
@@ -778,6 +926,7 @@ export const App: React.FC = () => {
 
       {!loungeTarget &&
         !selected &&
+        !petTarget &&
         (snapshot.settings.sceneMode ?? 'isometric') === 'dollhouse' &&
         activeFloor === -2 && (
           <div className="lounge-action-bar" role="toolbar" aria-label="B2 星梦宿舍互动">
@@ -819,6 +968,7 @@ export const App: React.FC = () => {
 
       {!loungeTarget &&
         !selected &&
+        !petTarget &&
         (snapshot.settings.sceneMode ?? 'isometric') === 'dollhouse' &&
         activeFloor >= 0 &&
         activeFloor <= 3 &&
@@ -843,6 +993,7 @@ export const App: React.FC = () => {
           setActiveFloor(0);
           setResetCameraSeq((n) => n + 1);
         }}
+        onSnapshot={() => issueCameraCommand('snapshot')}
         onMegaphoneRally={() => triggerLoungeAction('rally')}
         onTriggerDemo={async (kind) => {
           await apiCall('/api/demo/trigger', { method: 'POST', body: JSON.stringify({ kind }) });

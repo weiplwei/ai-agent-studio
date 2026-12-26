@@ -16,6 +16,7 @@ interface TopHudProps {
   onToggleMode: (mode: 'live' | 'demo') => void;
   onUpdateSettings: (patch: Partial<StudioSettings>) => void;
   onOpenAttention?: () => void;
+  onFocusLive?: () => void;
 }
 
 const WEATHER_CHIP: Record<WeatherMode, string> = {
@@ -40,6 +41,7 @@ export const TopHud: React.FC<TopHudProps> = ({
   onToggleMode,
   onUpdateSettings,
   onOpenAttention,
+  onFocusLive,
 }) => {
   const { settings, metrics, projects, activeProjectId, isDemo } = snapshot;
   const visibleProjects = projects.filter((p) => !p.archived);
@@ -94,9 +96,21 @@ export const TopHud: React.FC<TopHudProps> = ({
           ))}
         </select>
 
-        <span className="status-badge sage">
-          活跃员工 {metrics.activeAgentsCount}
-        </span>
+        {metrics.activeAgentsCount > 0 && onFocusLive ? (
+          <button
+            type="button"
+            className="status-badge sage"
+            style={{ cursor: 'pointer', border: 'none' }}
+            onClick={onFocusLive}
+            title="点击居中定位活跃员工（快捷键 F）"
+          >
+            ⚡ 活跃员工 {metrics.activeAgentsCount}
+          </button>
+        ) : (
+          <span className="status-badge sage">
+            活跃员工 {metrics.activeAgentsCount}
+          </span>
+        )}
         {metrics.attentionRequiredCount > 0 && (
           <button
             type="button"

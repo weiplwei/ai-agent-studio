@@ -10,6 +10,7 @@ interface BottomDockProps {
   isDemo: boolean;
   onOpenModal: (m: ActiveModal) => void;
   onResetCamera: () => void;
+  onSnapshot?: () => void;
   onMegaphoneRally?: () => void;
   onTriggerDemo?: (kind: 'approval' | 'error' | 'celebration') => void;
 }
@@ -21,6 +22,7 @@ export const BottomDock: React.FC<BottomDockProps> = ({
   isDemo,
   onOpenModal,
   onResetCamera,
+  onSnapshot,
   onMegaphoneRally,
   onTriggerDemo,
 }) => {
@@ -66,9 +68,15 @@ export const BottomDock: React.FC<BottomDockProps> = ({
         📖 纪念册{typeof souvenirCount === 'number' ? ` ${souvenirCount}/${SOUVENIR_DEFS.length}` : ''}
       </button>
 
-      <button type="button" className="cozy-btn" onClick={onResetCamera}>
+      <button type="button" className="cozy-btn" onClick={onResetCamera} title="居中视角（快捷键 R）">
         🎯 居中视角
       </button>
+
+      {onSnapshot && (
+        <button type="button" className="cozy-btn" onClick={onSnapshot} title="导出当前工作室画面 PNG">
+          📷 拍一张
+        </button>
+      )}
 
       {onMegaphoneRally && (
         <button type="button" className="cozy-btn" onClick={onMegaphoneRally}>

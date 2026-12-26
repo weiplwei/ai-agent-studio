@@ -221,6 +221,8 @@ const CANONICAL_SOUVENIR_IDS: StudioSouvenirId[] = [
   'cheer',
   'nap',
   'rally',
+  'pet_carrier',
+  'pet_feeder',
 ];
 
 export const VALID_SOUVENIR_IDS: ReadonlySet<StudioSouvenirId> = new Set(CANONICAL_SOUVENIR_IDS);

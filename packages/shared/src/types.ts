@@ -322,6 +322,8 @@ export interface ProjectMonitorMetrics {
 
 export type StudioSouvenirId =
   | 'pet'
+  | 'pet_carrier'
+  | 'pet_feeder'
   | 'move'
   | 'dance'
   | 'bonk'

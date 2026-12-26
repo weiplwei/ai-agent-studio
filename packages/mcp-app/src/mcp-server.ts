@@ -319,7 +319,7 @@ async function main(): Promise<void> {
   });
 
   const server = new Server(
-    { name: 'ai-agent-studio', version: '1.0.9' },
+    { name: 'ai-agent-studio', version: '1.0.10' },
     {
       capabilities: {
         tools: {},

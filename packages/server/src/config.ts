@@ -39,17 +39,32 @@ export function resolveRootDir(): string {
   return process.cwd();
 }
 
+function isBuiltWebDir(dir: string): boolean {
+  const indexPath = path.join(dir, 'index.html');
+  if (!fs.existsSync(indexPath)) return false;
+  if (fs.existsSync(path.join(dir, 'dist', 'index.html'))) return false;
+  try {
+    const html = fs.readFileSync(indexPath, 'utf8');
+    return !html.includes('/src/main.tsx');
+  } catch {
+    return false;
+  }
+}
+
 export function resolveDefaultWebDistDir(rootDir = resolveRootDir()): string {
   const envDir = process.env.STUDIO_WEB_DIST_DIR?.trim();
+  if (envDir && fs.existsSync(path.join(envDir, 'index.html'))) {
+    return envDir;
+  }
+
   const candidates = [
-    envDir,
+    path.join(rootDir, 'packages', 'web', 'dist'),
     path.resolve(__dirname, '..', 'web'),
     path.resolve(__dirname, '..', '..', 'web'),
-    path.join(rootDir, 'packages', 'web', 'dist'),
-  ].filter((x): x is string => Boolean(x));
+  ];
 
   for (const dir of candidates) {
-    if (fs.existsSync(path.join(dir, 'index.html'))) {
+    if (isBuiltWebDir(dir)) {
       return dir;
     }
   }

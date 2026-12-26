@@ -1,5 +1,7 @@
 export type SouvenirId =
   | 'pet'
+  | 'pet_carrier'
+  | 'pet_feeder'
   | 'move'
   | 'dance'
   | 'bonk'
@@ -28,6 +30,8 @@ export const SOUVENIR_DEFS: SouvenirDef[] = [
   { id: 'cheer', icon: '📣', title: '最佳应援', hint: '在 B1 潮玩会所为比赛加油必杀' },
   { id: 'nap', icon: '💤', title: '星梦午休', hint: '在 B2 星梦宿舍召集大家集体午休' },
   { id: 'rally', icon: '📢', title: '点名时间', hint: '用大喇叭一键抓摸鱼点名归位' },
+  { id: 'pet_carrier', icon: '🧺', title: '萌宠搬运工', hint: '拎起任意萌宠放到新房间、楼层或员工身边' },
+  { id: 'pet_feeder', icon: '🦴', title: '金牌铲屎官', hint: '给工作室的小动物投喂一次专属零食' },
 ];
 
 export const SOUVENIR_STORAGE_KEY = 'antigravity-studio.starhouse.souvenirs.v1';

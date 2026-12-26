@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ConversationApiAdapter } from '../packages/server/src/adapters/conversation-api-adapter.js';
 import { inspectGitWorkspace } from '../packages/server/src/adapters/git-adapter.js';
 import { normalizeHookPayload } from '../packages/server/src/adapters/hook-adapter.js';
-import { loadConfig } from '../packages/server/src/config.js';
+import { loadConfig, resolveDefaultWebDistDir } from '../packages/server/src/config.js';
 import { loadLoungeStats, recordLoungeStat } from '../packages/web/src/studio/lounge-antics.js';
 import { earnSouvenir, loadSouvenirs } from '../packages/web/src/studio/souvenirs.js';
 
@@ -146,5 +146,13 @@ describe('Adapters, forward-event hook & opaque-origin sandbox guards', () => {
       if (prevAllow === undefined) delete process.env.STUDIO_ALLOW_NON_LOOPBACK;
       else process.env.STUDIO_ALLOW_NON_LOOPBACK = prevAllow;
     }
+  });
+
+  it('resolveDefaultWebDistDir resolves built packages/web/dist instead of uncompiled packages/web', () => {
+    const resolved = resolveDefaultWebDistDir();
+    expect(resolved.replace(/\\/g, '/').endsWith('/packages/web/dist')).toBe(true);
+    const html = fs.readFileSync(path.join(resolved, 'index.html'), 'utf8');
+    expect(html).not.toContain('/src/main.tsx');
+    expect(html).toContain('/assets/');
   });
 });

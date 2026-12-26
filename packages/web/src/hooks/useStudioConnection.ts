@@ -77,7 +77,7 @@ export function useStudioConnection() {
     if (!isIframe || isNativeSidecar) return;
 
     let cancelled = false;
-    const app = new App({ name: 'AI Agent Studio', version: '1.0.9' }, {});
+    const app = new App({ name: 'AI Agent Studio', version: '1.0.10' }, {});
 
     app.ontoolresult = (result) => {
       const sc = result?.structuredContent as { snapshot?: StudioSnapshot } | undefined;
@@ -211,9 +211,20 @@ export function useStudioConnection() {
     const startPolling = () => {
       if (pollTimer !== undefined || disposed) return;
       pollTimer = window.setInterval(() => {
+        if (typeof document !== 'undefined' && document.hidden) return;
         void fetchSnapshot();
       }, 2500);
     };
+
+    const handleVisibilityRefresh = () => {
+      if (typeof document === 'undefined' || document.hidden || disposed) return;
+      if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+        void fetchSnapshot();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityRefresh);
+    }
 
     const connectSse = () => {
       if (disposed || esRef.current || typeof EventSource === 'undefined') {
@@ -322,6 +333,9 @@ export function useStudioConnection() {
 
     return () => {
       disposed = true;
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityRefresh);
+      }
       if (reconnectTimer !== undefined) window.clearTimeout(reconnectTimer);
       stopPolling();
       wsRef.current?.close();
