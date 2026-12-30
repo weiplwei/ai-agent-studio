@@ -1,4 +1,5 @@
 import type { DepartmentId } from '@studio/shared';
+import { tx } from './i18n.js';
 
 export interface DollhouseRoom {
   id: string;
@@ -1207,11 +1208,13 @@ export function renderDollhouseScene(
   ctx.textBaseline = 'middle';
   ctx.font = '800 11px "PingFang SC", "Microsoft YaHei UI", sans-serif';
   ctx.fillStyle = '#4A3525';
-  ctx.fillText('⬇ 🎮 B1 潮玩会所', cx, cp.y + floatOff + 14);
+  ctx.fillText(tx('⬇ 🎮 B1 潮玩会所', '⬇ 🎮 B1 Recreation Club'), cx, cp.y + floatOff + 14);
   ctx.font = '700 9.5px "PingFang SC", "Microsoft YaHei UI", sans-serif';
   ctx.fillStyle = clubPlayerCount > 0 ? '#C0563B' : '#7A6250';
   const subTxt =
-    clubPlayerCount > 0 ? `🔥 ${clubPlayerCount} 人激战中 · 点击下楼` : '🌙 暂无人游玩 · 点击进入';
+    clubPlayerCount > 0
+      ? tx(`🔥 ${clubPlayerCount} 人激战中 · 点击下楼`, `🔥 ${clubPlayerCount} playing · Click`)
+      : tx('🌙 暂无人游玩 · 点击进入', '🌙 Empty · Click to visit');
   ctx.fillText(subTxt, cx, cp.y + floatOff + 30);
 
   if (hqNote) {

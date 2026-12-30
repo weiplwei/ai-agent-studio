@@ -164,7 +164,8 @@ export class JsonStore {
     const funStatsRaw = this.readJson<unknown>('fun-stats.json', {});
     const funStats = mergeFunStats(createDefaultFunStats(), funStatsRaw);
 
-    const defaultById = new Map(createDefaultRoster().map((d) => [d.id, d]));
+    const defaultRoster = createDefaultRoster();
+    const defaultById = new Map(defaultRoster.map((d) => [d.id, d]));
     const legacyNames = new Set([
       '小岚 (Lan)',
       '墨白 (Mobai)',
@@ -179,7 +180,7 @@ export class JsonStore {
     ]);
 
     // Ensure roster resets runtime agent bindings and upgrades pre-Artificial-Analysis rosters cleanly
-    const cleanRoster = roster.map((emp) => {
+    const cleanRoster: RosterEmployee[] = roster.map((emp) => {
       const def = defaultById.get(emp.id);
       const isLegacyDefault = legacyNames.has(emp.name);
       const needsCapabilityUpgrade = !emp.capabilityBasis && Boolean(def?.capabilityBasis);
@@ -200,6 +201,15 @@ export class JsonStore {
         boundAgentId: null,
       };
     });
+
+    // Append newly introduced default permanent employees (e.g. Hunyuan) without altering existing staff
+    const existingRosterIds = new Set(cleanRoster.map((emp) => emp.id));
+    for (const def of defaultRoster) {
+      if (def.isPermanent && !existingRosterIds.has(def.id)) {
+        cleanRoster.push({ ...def, boundAgentId: null });
+        existingRosterIds.add(def.id);
+      }
+    }
 
     const liveProjects = projectsState.projects.filter((p) => !p.isDemo);
     const validActiveProjectId =

@@ -96,6 +96,7 @@ import {
   type ClubRoomId,
 } from './recreation-club.js';
 import { renderCharacterOverlay, renderChibiCharacter } from './chibi-renderer.js';
+import { formatVoicedBubble, pickCrossPetLine } from './crosspet-lore.js';
 import {
   clearAnticOnLiveBind,
   createIdleAntic,
@@ -107,12 +108,20 @@ import {
   startCoaxAntic,
   startNoodleDanceAntic,
   startRallyAntic,
+  startSignatureAntic,
   type ActorLoungeRenderState,
   type LoungeActionKind,
   type LoungeAnticPhase,
   type LoungeAnticState,
   type SlackingKind,
 } from './lounge-antics.js';
+import {
+  getPairChatDisplayForActor,
+  getPairChatPartnerPose,
+  pickRandomChatPair,
+  startPairChat,
+  type ActivePairChat,
+} from './pair-chat.js';
 import { renderWhipSupervisionEffect } from './lounge-effects.js';
 import {
   createWeatherParticles,
@@ -281,6 +290,7 @@ function appearanceForOverflowAgent(department: DepartmentId, displayName: strin
   else if (lower.includes('glm')) crosspetId = 'glm';
   else if (lower.includes('kimi')) crosspetId = 'kimi';
   else if (lower.includes('minimax')) crosspetId = 'minimax';
+  else if (lower.includes('hunyuan') || /\bhy[34]\b/i.test(lower) || displayName.includes('混元')) crosspetId = 'hunyuan';
   else if (lower.includes('doubao') || displayName.includes('豆包')) crosspetId = 'doubao';
 
   return {
@@ -403,6 +413,8 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
   const liveFocusIdxRef = useRef(-1);
   const flashUntilRef = useRef(0);
   const actorsRef = useRef<Map<string, ActorRuntime>>(new Map());
+  const pairChatRef = useRef<ActivePairChat | null>(null);
+  const nextPairChatAtRef = useRef<number>(Date.now() + 7500);
   const clubStateRef = useRef(createClubState());
   const gatherModeRef = useRef<AreaGatherMode>('auto');
   const lastAreaCountsSigRef = useRef('');
@@ -468,6 +480,8 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     swingRad: number;
     shakeEnergy: number;
     dizzy: boolean;
+    grabBubble: string;
+    dizzyBubble: string;
     hoverRoomId: string | null;
     hoverExtraSlotIdx: number | null;
     hoverDropFloor: string | null;
@@ -489,6 +503,8 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     swingRad: 0,
     shakeEnergy: 0,
     dizzy: false,
+    grabBubble: '',
+    dizzyBubble: '',
     hoverRoomId: null,
     hoverExtraSlotIdx: null,
     hoverDropFloor: null,
@@ -1044,12 +1060,13 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
     }
 
     if (anticCommand.kind === 'rally') {
+      pairChatRef.current = null;
       let caughtSlackerCount = 0;
       for (const a of idleActors) {
         const wasSlacking = a.antic.phase === 'slacking';
         if (wasSlacking) caughtSlackerCount += 1;
         clearAnticOnLiveBind(actors, a.key);
-        a.antic = startRallyAntic(now, wasSlacking);
+        a.antic = startRallyAntic(now, wasSlacking, a.appearance.crosspetId);
         a.nextSlackAt = now + 18000 + Math.random() * 12000;
       }
       studioAudio.playTone('megaphone');
@@ -1065,32 +1082,94 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
       return;
     }
 
+    if (anticCommand.kind === 'pair_chat') {
+      const visibleKeys = visibleFloorKeysRef.current;
+      const pool = idleActors
+        .filter((a) => !visibleKeys || visibleKeys.has(a.key))
+        .map((a) => ({
+          key: a.key,
+          name: a.name,
+          crosspetId: (a.appearance.crosspetId ?? 'doubao') as CrossPetCharacterId,
+        }));
+      const pair = pickRandomChatPair(pool, anticCommand.targetKey);
+      if (!pair) {
+        onClubEventRef.current?.('当前楼层至少需要 2 位不同角色的空闲员工才能开聊哦～');
+        return;
+      }
+      const chat = startPairChat(pair[0], pair[1], now);
+      if (!chat) {
+        onClubEventRef.current?.('这两位暂时还在酝酿话题，稍后再试试～');
+        return;
+      }
+      const a0 = actors.get(pair[0].key);
+      const a1 = actors.get(pair[1].key);
+      if (a0) {
+        clearAnticOnLiveBind(actors, a0.key);
+        a0.path = [];
+        a0.nextSlackAt = chat.expiresAt + 12000;
+      }
+      if (a1) {
+        clearAnticOnLiveBind(actors, a1.key);
+        a1.path = [];
+        a1.nextSlackAt = chat.expiresAt + 12000;
+      }
+      pairChatRef.current = chat;
+      nextPairChatAtRef.current = chat.expiresAt + 18000;
+      studioAudio.playTone('click');
+      onAnticTriggeredRef.current?.({
+        kind: 'pair_chat',
+        actorName: pair[0].name,
+        partnerName: pair[1].name,
+        targetCrosspetId: pair[0].crosspetId,
+        supervisorCrosspetId: pair[1].crosspetId,
+        message: `💬 ${pair[0].name} 和 ${pair[1].name} 在休息区聊起来了！`,
+      });
+      return;
+    }
+
     const target =
       (anticCommand.targetKey ? actors.get(anticCommand.targetKey) : undefined) ?? idleActors[0];
     if (!target || !target.wantLounge) return;
 
+    if (
+      pairChatRef.current &&
+      (pairChatRef.current.actorAKey === target.key || pairChatRef.current.actorBKey === target.key)
+    ) {
+      pairChatRef.current = null;
+    }
     clearAnticOnLiveBind(actors, target.key);
     target.path = [];
 
     if (anticCommand.kind === 'bonk') {
-      target.antic = startBonkAntic(now, target.name);
+      target.antic = startBonkAntic(now, target.name, target.appearance.crosspetId);
       target.nextSlackAt = now + 18000;
       studioAudio.playTone('bonk');
       onAnticTriggeredRef.current?.({
         kind: 'bonk',
         actorName: target.name,
         targetCrosspetId: target.appearance.crosspetId,
-        message: `🪵 轻敲了一下 ${target.name}：「收到，马上专注待命！」`,
+        message: `🪵 轻敲了一下 ${target.name}：「${target.antic.bubbleText.replace(/^🪵\s*/, '')}」`,
       });
     } else if (anticCommand.kind === 'coax') {
-      target.antic = startCoaxAntic(now, target.name);
+      target.antic = startCoaxAntic(now, target.name, target.appearance.crosspetId);
       target.nextSlackAt = now + 18000;
       studioAudio.playTone('coax');
       onAnticTriggeredRef.current?.({
         kind: 'coax',
         actorName: target.name,
         targetCrosspetId: target.appearance.crosspetId,
-        message: `🫧 摸头安抚了 ${target.name}：「干劲恢复 100%~」`,
+        message: `🫧 摸头安抚了 ${target.name}：「${target.antic.bubbleText.replace(/^🫧\s*/, '')}」`,
+      });
+    } else if (anticCommand.kind === 'signature') {
+      target.antic = startSignatureAntic(now, target.appearance.crosspetId);
+      target.nextSlackAt = now + 22000;
+      studioAudio.playTone('notify');
+      onAnticTriggeredRef.current?.({
+        kind: 'signature',
+        actorName: target.name,
+        targetCrosspetId: target.appearance.crosspetId,
+        slackingKind: 'signature',
+        message: `${target.name}：${target.antic.bubbleText}`,
       });
     } else if (anticCommand.kind === 'noodle_dance') {
       target.antic = startNoodleDanceAntic(now, target.appearance.crosspetId);
@@ -1115,7 +1194,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
       );
       const sup = supChoice ? actors.get(supChoice.key) : undefined;
       if (!sup || !supChoice) {
-        target.antic = startBonkAntic(now, target.name);
+        target.antic = startBonkAntic(now, target.name, target.appearance.crosspetId);
         studioAudio.playTone('bonk');
         onAnticTriggeredRef.current?.({
           kind: 'bonk',
@@ -1126,6 +1205,12 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         return;
       }
 
+      if (
+        pairChatRef.current &&
+        (pairChatRef.current.actorAKey === sup.key || pairChatRef.current.actorBKey === sup.key)
+      ) {
+        pairChatRef.current = null;
+      }
       clearAnticOnLiveBind(actors, sup.key);
       const baseTx = Math.round(target.tx);
       const baseTy = Math.round(target.ty);
@@ -1247,11 +1332,16 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
       const target = actors.get(clubCommand.targetKey);
       if (target && target.wantLounge) {
         const isBed = Boolean(target.extraSlot?.isSleeping);
+        const voiced = pickCrossPetLine(
+          target.appearance.crosspetId,
+          isBed ? ['pat', 'coaxed', 'sleeping'] : ['pat', 'happy', 'coaxed'],
+          isBed ? '呼噜噜…老板轻拍好安心～' : '谢谢老板夸夸，元气满满！',
+        );
         dormReactionsRef.current.set(target.key, {
           kind: 'coaxed',
           startedAt: now,
           expiresAt: now + 3800,
-          bubbleText: isBed ? '💗 呼噜噜…老板轻拍好安心～' : '💗 谢谢老板夸夸，元气满满！',
+          bubbleText: formatVoicedBubble('💗', voiced),
         });
         studioAudio.playTone('coax');
         onAnticTriggeredRef.current?.({
@@ -1260,34 +1350,44 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           targetCrosspetId: target.appearance.crosspetId,
           isDormBed: isBed,
           message: isBed
-            ? `💗 轻拍哄睡了 ${target.name}，祝 ta 好梦～`
-            : `💗 摸头夸夸了 ${target.name}，元气满满！`,
+            ? `💗 轻拍哄睡了 ${target.name}：「${voiced}」`
+            : `💗 摸头夸夸了 ${target.name}：「${voiced}」`,
         });
       }
     } else if (clubCommand.kind === 'dorm_snooze' && clubCommand.targetKey) {
       const target = actors.get(clubCommand.targetKey);
       if (target && target.wantLounge) {
+        const voiced = pickCrossPetLine(
+          target.appearance.crosspetId,
+          ['sleeping', 'yawn', 'tired'],
+          '耶！再睡五分钟，就五分钟……',
+        );
         dormReactionsRef.current.set(target.key, {
           kind: 'snooze',
           startedAt: now,
           expiresAt: now + 4200,
-          bubbleText: '🌙 耶！再睡五分钟，就五分钟……',
+          bubbleText: formatVoicedBubble('🌙', voiced),
         });
         target.dhFloorLock = 'dorm';
         target.manualHoldUntil = Math.max(target.manualHoldUntil, now) + 300_000;
         studioAudio.playTone('coax');
         onEarnSouvenirRef.current?.('nap');
-        onClubEventRef.current?.(`🌙 批准 ${target.name} 再多睡五分钟，盖好小被子啦～`);
+        onClubEventRef.current?.(`🌙 批准 ${target.name} 再多睡五分钟：「${voiced}」`);
       }
     } else if (clubCommand.kind === 'dorm_wake' && clubCommand.targetKey) {
       const target = actors.get(clubCommand.targetKey);
       if (target && target.wantLounge) {
+        const voiced = pickCrossPetLine(
+          target.appearance.crosspetId,
+          ['surprised', 'oops', 'yawn'],
+          '呜哇！马上起床回工位！',
+        );
         dormReactionsRef.current.set(target.key, {
           kind: 'waking',
           startedAt: now,
           expiresAt: now + 1350,
           wakeToMainAt: now + 1200,
-          bubbleText: '⏰ 呜哇！马上起床回工位！',
+          bubbleText: formatVoicedBubble('⏰', voiced),
         });
         studioAudio.playTone('bonk');
         onAnticTriggeredRef.current?.({
@@ -1295,7 +1395,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           actorName: target.name,
           targetCrosspetId: target.appearance.crosspetId,
           isDormBed: true,
-          message: `⏰ 轻敲床头叫醒了 ${target.name}，正在打起精神回主楼工位！`,
+          message: `⏰ 轻敲床头叫醒了 ${target.name}：「${voiced}」`,
         });
       }
     } else if (clubCommand.kind === 'dorm_supervise' && clubCommand.targetKey) {
@@ -2256,10 +2356,89 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         );
       };
 
+      // Tick autonomous CrossPet pair-chat banter between visible idle peers (100% local, zero tokens)
+      const visibleSet = new Set(sortedActors.map((a) => a.key));
+      if (pairChatRef.current) {
+        const pc = pairChatRef.current;
+        const aA = actorsRef.current.get(pc.actorAKey);
+        const aB = actorsRef.current.get(pc.actorBKey);
+        const invalid =
+          clockNow > pc.expiresAt ||
+          !aA ||
+          !aB ||
+          !aA.wantLounge ||
+          !aB.wantLounge ||
+          !visibleSet.has(aA.key) ||
+          !visibleSet.has(aB.key) ||
+          aA.antic.phase !== 'none' ||
+          aB.antic.phase !== 'none' ||
+          dormReactionsRef.current.has(aA.key) ||
+          dormReactionsRef.current.has(aB.key) ||
+          (gState.active && gState.isDragging && (gState.actorKey === aA.key || gState.actorKey === aB.key));
+        if (invalid) {
+          pairChatRef.current = null;
+        } else {
+          const pA = getActorDrawPos(aA);
+          const pB = getActorDrawPos(aB);
+          if (!aA.extraSlot?.isSleeping && aA.path.length === 0) {
+            aA.facingLeft = pB.x < pA.x;
+          }
+          if (!aB.extraSlot?.isSleeping && aB.path.length === 0) {
+            aB.facingLeft = pA.x < pB.x;
+          }
+        }
+      } else if (!snap.settings.reducedMotion && clockNow >= nextPairChatAtRef.current) {
+        const chatPool = sortedActors
+          .filter(
+            (a) =>
+              a.wantLounge &&
+              a.rosterId &&
+              a.antic.phase === 'none' &&
+              !a.extraSlot?.isSleeping &&
+              !dormReactionsRef.current.has(a.key) &&
+              !(gState.active && gState.isDragging && gState.actorKey === a.key),
+          )
+          .map((a) => ({
+            key: a.key,
+            name: a.name,
+            crosspetId: (a.appearance.crosspetId ?? 'doubao') as CrossPetCharacterId,
+          }));
+        const picked = pickRandomChatPair(chatPool);
+        if (picked) {
+          const started = startPairChat(picked[0], picked[1], clockNow);
+          if (started) {
+            pairChatRef.current = started;
+            nextPairChatAtRef.current = started.expiresAt + 16000 + Math.random() * 10000;
+          } else {
+            nextPairChatAtRef.current = clockNow + 10000;
+          }
+        } else {
+          nextPairChatAtRef.current = clockNow + 9000;
+        }
+      }
+
+      const getActorPairChatRender = (
+        a: ActorRuntime,
+      ): { bubbleText: string | null; poseOverride: import('./crosspet-sprites.js').CrossPetPose } | null => {
+        const pc = pairChatRef.current;
+        if (!pc || !a.wantLounge || a.extraSlot?.isSleeping) return null;
+        if (a.key !== pc.actorAKey && a.key !== pc.actorBKey) return null;
+        const own = getPairChatDisplayForActor(pc, a.key, clockNow);
+        if (own) {
+          return { bubbleText: own.bubbleText, poseOverride: own.pose };
+        }
+        const listenPose = getPairChatPartnerPose(pc, a.key, a.appearance.crosspetId ?? 'doubao', clockNow);
+        return listenPose ? { bubbleText: null, poseOverride: listenPose } : null;
+      };
+
       const spriteH = isDollhouse ? 84 : 60;
       const sel = selectedRef.current;
       const cachedClubMotion = new Map<string, ReturnType<typeof computeClubActorMotion>>();
       const cachedAnticRender = new Map<string, ActorLoungeRenderState | null>();
+      const cachedPairChat = new Map<
+        string,
+        { bubbleText: string | null; poseOverride: import('./crosspet-sprites.js').CrossPetPose } | null
+      >();
       for (const node of queue) {
         if (node.kind === 'furn') {
           renderFurnitureItem(
@@ -2325,6 +2504,8 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           cachedClubMotion.set(a.key, clubMotion);
           const anticRender = isExtraFloor ? null : getActorAnticRender(a);
           cachedAnticRender.set(a.key, anticRender);
+          const pairChatRender = getActorPairChatRender(a);
+          cachedPairChat.set(a.key, pairChatRender);
           const actorHeight =
             clubMotion?.spriteHeight ?? (isExtraFloor ? 76 : isDollhouse ? (a.isLiveBound ? 82 : 72) : 60);
           renderChibiCharacter(ctx, {
@@ -2350,13 +2531,16 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
             phaseOffsetMs: a.phaseOffsetMs,
             skipOverlay: true,
             loungeAntic: anticRender,
+            pairChat: pairChatRender,
             grabState: isDragged
               ? {
                   active: true,
                   swingRad: gState.swingRad,
                   liftPx: 24,
                   dizzy: gState.dizzy,
-                  bubbleText: gState.dizzy ? '😵 老板别晃啦要晕船了！' : `👐 拎起 ${a.name} 中…`,
+                  bubbleText: gState.dizzy
+                    ? gState.dizzyBubble || '😵 老板别晃啦要晕船了！'
+                    : gState.grabBubble || `👐 拎起 ${a.name} 中…`,
                 }
               : null,
           });
@@ -2422,6 +2606,26 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           ctx.fill();
         }
       }
+
+      // Soft warm chat arc connecting two idle peers currently in pair-chat banter
+      if (pairChatRef.current) {
+        const pc = pairChatRef.current;
+        const aA = sortedActors.find((a) => a.key === pc.actorAKey);
+        const aB = sortedActors.find((a) => a.key === pc.actorBKey);
+        if (aA && aB) {
+          const pA = getActorDrawPos(aA);
+          const pB = getActorDrawPos(aB);
+          const cx = (pA.x + pB.x) / 2;
+          const cy = Math.min(pA.y, pB.y) - 52;
+          ctx.setLineDash([4, 5]);
+          ctx.strokeStyle = 'rgba(224, 122, 95, 0.45)';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(pA.x, pA.y - 28);
+          ctx.quadraticCurveTo(cx, cy, pB.x, pB.y - 28);
+          ctx.stroke();
+        }
+      }
       ctx.restore();
 
       if (!isExtraFloor) {
@@ -2477,6 +2681,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
 
         const clubMotion = cachedClubMotion.get(a.key) ?? null;
         const anticRender = cachedAnticRender.get(a.key) ?? null;
+        const pairChatRender = cachedPairChat.get(a.key) ?? null;
         const overlayHeight =
           clubMotion?.spriteHeight ?? (isExtraFloor ? 76 : isDollhouse ? (a.isLiveBound ? 82 : 72) : spriteH);
         renderCharacterOverlay(ctx, {
@@ -2502,13 +2707,16 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           phaseOffsetMs: a.phaseOffsetMs,
           labelOffsetY,
           loungeAntic: anticRender,
+          pairChat: pairChatRender,
           grabState: isDragged
             ? {
                 active: true,
                 swingRad: gState.swingRad,
                 liftPx: 24,
                 dizzy: gState.dizzy,
-                bubbleText: gState.dizzy ? '😵 老板别晃啦要晕船了！' : `👐 拎起 ${a.name} 中…`,
+                bubbleText: gState.dizzy
+                  ? gState.dizzyBubble || '😵 老板别晃啦要晕船了！'
+                  : gState.grabBubble || `👐 拎起 ${a.name} 中…`,
               }
             : null,
         });
@@ -2598,6 +2806,22 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
 
     if (hit && hit.wantLounge && hit.rosterId && world) {
       dormReactionsRef.current.delete(hit.key);
+      if (
+        pairChatRef.current &&
+        (pairChatRef.current.actorAKey === hit.key || pairChatRef.current.actorBKey === hit.key)
+      ) {
+        pairChatRef.current = null;
+      }
+      const grabLine = pickCrossPetLine(
+        hit.appearance.crosspetId,
+        ['float', 'surprised', 'idle'],
+        `拎起 ${hit.name} 中…`,
+      );
+      const dizzyLine = pickCrossPetLine(
+        hit.appearance.crosspetId,
+        ['dizzy', 'puffed', 'annoyed'],
+        '老板别晃啦要晕船了！',
+      );
       grabRef.current = {
         active: true,
         isDragging: false,
@@ -2615,6 +2839,8 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         swingRad: 0,
         shakeEnergy: 0,
         dizzy: false,
+        grabBubble: formatVoicedBubble('👐', grabLine),
+        dizzyBubble: formatVoicedBubble('😵', dizzyLine),
         hoverRoomId: null,
         hoverExtraSlotIdx: null,
         hoverDropFloor: null,
@@ -2648,6 +2874,8 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           swingRad: 0,
           shakeEnergy: 0,
           dizzy: false,
+          grabBubble: '',
+          dizzyBubble: '',
           hoverRoomId: null,
           hoverExtraSlotIdx: null,
           hoverDropFloor: null,
@@ -3295,7 +3523,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
       const wasSlacking = !isExtraFloorClick && hit.antic.phase === 'slacking';
       const caughtKind = hit.antic.slackingKind;
       if (wasSlacking) {
-        hit.antic = startCaughtAntic(now, hit.name, true);
+        hit.antic = startCaughtAntic(now, hit.name, true, hit.appearance.crosspetId);
         hit.path = [];
         hit.nextSlackAt = now + 16000;
         studioAudio.playTone('alert');
@@ -3304,9 +3532,14 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           actorName: hit.name,
           targetCrosspetId: hit.appearance.crosspetId,
           slackingKind: caughtKind,
-          message: `🕵️ 抓包！发现 ${hit.name} 正在休息区摸鱼，选择要怎么处置 ta！`,
+          message: `🕵️ 抓包 ${hit.name}：「${hit.antic.bubbleText.replace(/^❗\s*/, '')}」`,
         });
       } else if (isSleepingInDorm) {
+        const sleepLine = pickCrossPetLine(
+          hit.appearance.crosspetId,
+          ['sleeping', 'yawn', 'tired'],
+          '再睡五分钟，就五分钟……',
+        );
         studioAudio.playTone('click');
         onAnticTriggeredRef.current?.({
           kind: 'catch',
@@ -3314,7 +3547,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           targetCrosspetId: hit.appearance.crosspetId,
           slackingKind: 'nap',
           isDormBed: true,
-          message: '“再睡五分钟，就五分钟……”',
+          message: `「${sleepLine}」`,
         });
       } else {
         studioAudio.playTone('click');

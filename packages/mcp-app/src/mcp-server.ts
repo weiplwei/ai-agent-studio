@@ -10,7 +10,13 @@ import {
   ReadResourceRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 import type { StudioSnapshot } from '@studio/shared';
-import { bootStudioServer, HostLivenessGuard, matchLoungeSticker } from '@studio/server';
+import {
+  bootStudioServer,
+  handoffStaleHostBoundServer,
+  HostLivenessGuard,
+  matchLoungeSticker,
+  STUDIO_VERSION,
+} from '@studio/server';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_URI = 'ui://antigravity-studio/app.html';
@@ -234,15 +240,35 @@ async function isStudioHealthy(): Promise<boolean> {
 
 async function ensureEmbeddedServerStarted(): Promise<void> {
   if (embeddedServer) return;
-  if (await isStudioHealthy()) return;
+
+  const url = new URL(STUDIO_HTTP_URL);
+  const host = url.hostname || '127.0.0.1';
+  const port = Number(url.port) || 4318;
+  const webDistDir = path.resolve(__dirname, '..', 'web');
+  const expectedWebDistDir = fs.existsSync(path.join(webDistDir, 'index.html')) ? webDistDir : '';
+
+  if (await isStudioHealthy()) {
+    const handoff = await handoffStaleHostBoundServer({
+      host,
+      port,
+      expectedVersion: STUDIO_VERSION,
+      expectedWebDistDir,
+    });
+    if (handoff !== 'handed_off') return;
+  }
 
   try {
-    const url = new URL(STUDIO_HTTP_URL);
-    const port = Number(url.port) || 4318;
     embeddedServer = await bootStudioServer({
-      host: url.hostname || '127.0.0.1',
+      host,
       port,
       hostBound: true,
+      onShutdownRequest: () => {
+        const srv = embeddedServer;
+        embeddedServer = null;
+        if (srv) {
+          void srv.shutdown();
+        }
+      },
     });
   } catch (err) {
     const code = (err as NodeJS.ErrnoException)?.code;
@@ -299,9 +325,10 @@ async function main(): Promise<void> {
     }
   };
 
-  // Couple MCP + embedded Studio lifetime to Antigravity host (stdio EOF & LS /healthz)
+  // Couple MCP + embedded Studio lifetime to Antigravity host (stdio EOF, parent PID & LS /healthz)
   const guard = new HostLivenessGuard({
     watchStdin: true,
+    parentPid: process.ppid > 1 ? process.ppid : null,
     lsAddress: process.env.ANTIGRAVITY_LS_ADDRESS,
     onExit: () => {
       void shutdownAll();
@@ -319,7 +346,7 @@ async function main(): Promise<void> {
   });
 
   const server = new Server(
-    { name: 'ai-agent-studio', version: '1.0.10' },
+    { name: 'ai-agent-studio', version: STUDIO_VERSION },
     {
       capabilities: {
         tools: {},

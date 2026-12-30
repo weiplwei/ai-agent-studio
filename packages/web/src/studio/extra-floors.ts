@@ -1,6 +1,7 @@
 import type { ChibiClubMotion } from './chibi-renderer.js';
 import type { CrossPetPose } from './crosspet-sprites.js';
 import { DOLLHOUSE_BOUNDS } from './dollhouse-scene.js';
+import { tx } from './i18n.js';
 
 export interface ExtraFloorSlot {
   x: number;
@@ -73,6 +74,7 @@ export const ROOF_SLOTS: ExtraFloorSlot[] = [
   { x: 404, y: 248, facingLeft: false, badge: '💧 喷泉许愿', pose: 'happy', spriteHeight: 76 },
   { x: -222, y: 294, facingLeft: false, badge: '☁️ 屋顶派对', pose: 'happy', spriteHeight: 76 },
   { x: 114, y: 302, facingLeft: true, badge: '✨ 晒太阳', pose: 'hum', spriteHeight: 76 },
+  { x: 268, y: 292, facingLeft: true, badge: '📖 天台听风读书', pose: 'reading', spriteHeight: 76 },
 ];
 
 export const DORM_SLOTS: ExtraFloorSlot[] = [
@@ -88,6 +90,7 @@ export const DORM_SLOTS: ExtraFloorSlot[] = [
   { x: 118, y: 300, facingLeft: true, badge: '🧸 睡衣派对', pose: 'hum', spriteHeight: 74 },
   { x: 318, y: 306, facingLeft: false, badge: '🏆 欣赏纪念柜', pose: 'thinking', spriteHeight: 76 },
   { x: -244, y: 304, facingLeft: false, badge: '🎀 挑蝴蝶结', pose: 'stretch', spriteHeight: 76 },
+  { x: 218, y: 304, facingLeft: true, badge: '📖 睡前闲读', pose: 'reading', spriteHeight: 76 },
 ];
 
 function hitRect(
@@ -359,8 +362,10 @@ function drawTopReturnPill(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   const suffix =
-    liveUpstairsCount > 0 ? `（🟢 主楼 ${liveUpstairsCount} 人工作中）` : '（点击返回主楼）';
-  ctx.fillText(`${arrow} 🏛️ 返回星愿浮岛主楼 ${suffix}`, cx, cy + 0.5);
+    liveUpstairsCount > 0
+      ? tx(`（🟢 主楼 ${liveUpstairsCount} 人工作中）`, ` (🟢 ${liveUpstairsCount} live)`)
+      : tx('（点击返回主楼）', ' (Click to return)');
+  ctx.fillText(`${arrow} 🏛️ ${tx('返回星愿浮岛主楼', 'Return to Main Studio')}${suffix}`, cx, cy + 0.5);
   ctx.restore();
 }
 
@@ -508,8 +513,8 @@ export function renderDormScene(
   }
 
   // Interactive mirror & souvenir cabinet affordances
-  drawDormHotspotHint(ctx, DORM_WARDROBE_PORTAL, '👗 点击换装衣橱', '#C07AA8', hoverTarget === 'wardrobe');
-  drawDormHotspotHint(ctx, DORM_SOUVENIR_PORTAL, '📖 浮岛纪念册', '#C98A3A', hoverTarget === 'souvenir');
+  drawDormHotspotHint(ctx, DORM_WARDROBE_PORTAL, tx('👗 点击换装衣橱', '👗 Open Wardrobe'), '#C07AA8', hoverTarget === 'wardrobe');
+  drawDormHotspotHint(ctx, DORM_SOUVENIR_PORTAL, tx('📖 浮岛纪念册', '📖 Souvenir Book'), '#C98A3A', hoverTarget === 'souvenir');
   drawTopReturnPill(ctx, DORM_RETURN_PORTAL, '⬆', liveUpstairsCount, hoverTarget === 'return');
   ctx.restore();
 }

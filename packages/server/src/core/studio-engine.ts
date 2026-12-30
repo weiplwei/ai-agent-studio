@@ -272,6 +272,9 @@ export class StudioEngine {
     if (typeof patch.maxVisibleAgents === 'number' && Number.isFinite(patch.maxVisibleAgents)) {
       allowed.maxVisibleAgents = Math.max(4, Math.min(40, Math.round(patch.maxVisibleAgents)));
     }
+    if (patch.language === 'zh' || patch.language === 'en') {
+      allowed.language = patch.language;
+    }
     if (patch.avatarStyle === 'crosspet' || patch.avatarStyle === 'chibi_vector') {
       allowed.avatarStyle = patch.avatarStyle;
     }

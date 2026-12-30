@@ -6,11 +6,16 @@ import {
   sidecarAwareFetch,
 } from './api-base.js';
 import {
+  formatVoicedBubble,
+  pickCrossPetLine,
+  pickSignatureAction,
+} from './crosspet-lore.js';
+import {
   resolveSafePoseForCharacter,
   type CrossPetPose,
 } from './crosspet-sprites.js';
 
-export type SlackingKind = 'noodle_dance' | 'nap' | 'boba' | 'stretch';
+export type SlackingKind = 'noodle_dance' | 'nap' | 'boba' | 'stretch' | 'signature';
 
 export type LoungeAnticPhase =
   | 'none'
@@ -22,11 +27,19 @@ export type LoungeAnticPhase =
   | 'megaphone_rally'
   | 'coaxed';
 
-export type LoungeActionKind = 'bonk' | 'whip' | 'coax' | 'noodle_dance' | 'rally';
+export type LoungeActionKind =
+  | 'bonk'
+  | 'whip'
+  | 'coax'
+  | 'noodle_dance'
+  | 'rally'
+  | 'signature'
+  | 'pair_chat';
 
 export interface LoungeAnticState {
   phase: LoungeAnticPhase;
   slackingKind?: SlackingKind;
+  signaturePose?: CrossPetPose;
   startedAt: number;
   expiresAt: number;
   bubbleText: string;
@@ -73,7 +86,8 @@ function noodleVariantForCharacter(crosspetId?: CrossPetCharacterId): 'tomato' |
     crosspetId?.startsWith('claude') ||
     crosspetId?.startsWith('grok') ||
     crosspetId?.startsWith('minimax') ||
-    crosspetId?.startsWith('doubao')
+    crosspetId?.startsWith('doubao') ||
+    crosspetId?.startsWith('hunyuan')
   ) {
     return 'tomato';
   }
@@ -85,6 +99,7 @@ const SLACKING_PRESETS: Record<SlackingKind, string[]> = {
   nap: ['💤 偷偷眯五秒（休息区）', '🌙 离线梦游中…ZZZ', '😪 昨晚代码没梦完…'],
   boba: ['🧋 摸鱼奶茶续杯中~', '🥤 休息区快乐肥宅水', '🍵 在茶水间补给一下'],
   stretch: ['🙆 伸个大懒腰放松一下', '🎵 哼着小曲等老板派活', '✨ 休息区充电 100%'],
+  signature: ['✨ 招牌小动作时间~'],
 };
 
 export function pickRandomSlacking(
@@ -92,14 +107,48 @@ export function pickRandomSlacking(
   crosspetId?: CrossPetCharacterId,
   rng: () => number = Math.random,
 ): LoungeAnticState {
-  const kinds: SlackingKind[] = ['noodle_dance', 'nap', 'boba', 'stretch'];
+  const kinds: SlackingKind[] = ['noodle_dance', 'nap', 'boba', 'stretch', 'signature'];
   const slackingKind = kinds[Math.floor(rng() * kinds.length) % kinds.length];
   const durationMs = 14000 + Math.floor(rng() * 8000);
-  const pool = SLACKING_PRESETS[slackingKind];
-  const bubbleText = pool[Math.floor(rng() * pool.length) % pool.length];
+
+  if (slackingKind === 'signature') {
+    const sig = pickSignatureAction(crosspetId, rng);
+    if (sig) {
+      return {
+        phase: 'slacking',
+        slackingKind: 'signature',
+        signaturePose: sig.pose,
+        startedAt: nowMs,
+        expiresAt: nowMs + durationMs,
+        bubbleText: formatVoicedBubble(sig.icon, sig.line),
+        partnerKey: null,
+        noodleVariant: noodleVariantForCharacter(crosspetId),
+      };
+    }
+  }
+
+  const effectiveKind: Exclude<SlackingKind, 'signature'> =
+    slackingKind === 'signature' ? 'stretch' : slackingKind;
+  const pool = SLACKING_PRESETS[effectiveKind];
+  const fallback = pool[Math.floor(rng() * pool.length) % pool.length];
+  let bubbleText = fallback;
+
+  if (crosspetId) {
+    if (effectiveKind === 'nap') {
+      const line = pickCrossPetLine(crosspetId, ['sleeping', 'yawn', 'tired'], '', rng);
+      if (line) bubbleText = formatVoicedBubble('💤', line);
+    } else if (effectiveKind === 'boba') {
+      const line = pickCrossPetLine(crosspetId, ['drink', 'happy', 'hum'], '', rng);
+      if (line) bubbleText = formatVoicedBubble('🧋', line);
+    } else if (effectiveKind === 'stretch') {
+      const line = pickCrossPetLine(crosspetId, ['stretch', 'hum', 'idle'], '', rng);
+      if (line) bubbleText = formatVoicedBubble('✨', line);
+    }
+  }
+
   return {
     phase: 'slacking',
-    slackingKind,
+    slackingKind: effectiveKind,
     startedAt: nowMs,
     expiresAt: nowMs + durationMs,
     bubbleText,
@@ -108,34 +157,93 @@ export function pickRandomSlacking(
   };
 }
 
-export function startCaughtAntic(nowMs: number, name: string, wasSlacking: boolean): LoungeAnticState {
+export function startSignatureAntic(
+  nowMs: number,
+  crosspetId?: CrossPetCharacterId,
+  rng: () => number = Math.random,
+): LoungeAnticState {
+  const sig = pickSignatureAction(crosspetId, rng);
+  if (sig) {
+    return {
+      phase: 'slacking',
+      slackingKind: 'signature',
+      signaturePose: sig.pose,
+      startedAt: nowMs,
+      expiresAt: nowMs + 15000,
+      bubbleText: formatVoicedBubble(sig.icon, sig.line),
+      partnerKey: null,
+      noodleVariant: noodleVariantForCharacter(crosspetId),
+    };
+  }
+  const line = pickCrossPetLine(crosspetId, ['proud', 'drink', 'idle'], '✨ 稍作休整中…', rng);
+  return {
+    phase: 'slacking',
+    slackingKind: 'signature',
+    signaturePose: 'proud',
+    startedAt: nowMs,
+    expiresAt: nowMs + 12000,
+    bubbleText: formatVoicedBubble('✨', line),
+    partnerKey: null,
+    noodleVariant: noodleVariantForCharacter(crosspetId),
+  };
+}
+
+export function startCaughtAntic(
+  nowMs: number,
+  name: string,
+  wasSlacking: boolean,
+  crosspetId?: CrossPetCharacterId,
+  rng: () => number = Math.random,
+): LoungeAnticState {
+  const fallback = wasSlacking
+    ? `❗ 呜哇！${name} 摸鱼被抓包了！`
+    : `❗ 老板叫我？${name} 立刻站好！`;
+  const voiced = crosspetId
+    ? pickCrossPetLine(crosspetId, wasSlacking ? ['surprised', 'oops'] : ['listening', 'idle'], '', rng)
+    : '';
   return {
     phase: 'caught',
     startedAt: nowMs,
     expiresAt: nowMs + 1800,
-    bubbleText: wasSlacking
-      ? `❗ 呜哇！${name} 摸鱼被抓包了！`
-      : `❗ 老板叫我？${name} 立刻站好！`,
+    bubbleText: voiced ? formatVoicedBubble('❗', voiced) : fallback,
     partnerKey: null,
   };
 }
 
-export function startBonkAntic(nowMs: number, name: string): LoungeAnticState {
+export function startBonkAntic(
+  nowMs: number,
+  name: string,
+  crosspetId?: CrossPetCharacterId,
+  rng: () => number = Math.random,
+): LoungeAnticState {
+  const fallback = `🪵 哎哟！${name}：别敲了马上干活！`;
+  const voiced = crosspetId
+    ? pickCrossPetLine(crosspetId, ['puffed', 'dizzy', 'sorry', 'sulk'], '', rng)
+    : '';
   return {
     phase: 'bonked',
     startedAt: nowMs,
     expiresAt: nowMs + 4600,
-    bubbleText: `🪵 哎哟！${name}：别敲了马上干活！`,
+    bubbleText: voiced ? formatVoicedBubble('🪵', voiced) : fallback,
     partnerKey: null,
   };
 }
 
-export function startCoaxAntic(nowMs: number, name: string): LoungeAnticState {
+export function startCoaxAntic(
+  nowMs: number,
+  name: string,
+  crosspetId?: CrossPetCharacterId,
+  rng: () => number = Math.random,
+): LoungeAnticState {
+  const fallback = `🫧 贴贴 ${name}：老板最好啦，满血复活！`;
+  const voiced = crosspetId
+    ? pickCrossPetLine(crosspetId, ['pat', 'coaxed', 'forgiven'], '', rng)
+    : '';
   return {
     phase: 'coaxed',
     startedAt: nowMs,
     expiresAt: nowMs + 3800,
-    bubbleText: `🫧 贴贴 ${name}：老板最好啦，满血复活！`,
+    bubbleText: voiced ? formatVoicedBubble('🫧', voiced) : fallback,
     partnerKey: null,
   };
 }
@@ -156,12 +264,21 @@ export function startNoodleDanceAntic(
   };
 }
 
-export function startRallyAntic(nowMs: number, wasSlacking: boolean): LoungeAnticState {
+export function startRallyAntic(
+  nowMs: number,
+  wasSlacking: boolean,
+  crosspetId?: CrossPetCharacterId,
+  rng: () => number = Math.random,
+): LoungeAnticState {
+  const fallback = wasSlacking ? '📢 收到！立刻停止摸鱼报到！' : '📢 休息区全员集合立正！';
+  const voiced = crosspetId
+    ? pickCrossPetLine(crosspetId, wasSlacking ? ['surprised', 'oops'] : ['proud', 'idle'], '', rng)
+    : '';
   return {
     phase: 'megaphone_rally',
     startedAt: nowMs,
     expiresAt: nowMs + 3600,
-    bubbleText: wasSlacking ? '📢 收到！立刻停止摸鱼报到！' : '📢 休息区全员集合立正！',
+    bubbleText: voiced ? formatVoicedBubble('📢', voiced) : fallback,
     partnerKey: null,
   };
 }
@@ -219,8 +336,11 @@ export function resolveAnticRenderState(
       bubbleTone = 'slack';
       if (isHovered) {
         pose = 'edge_left_peek';
-        bubbleText = '💧 老板是不是看过来了…';
+        const peekLine = pickCrossPetLine(characterId, ['surprised', 'annoyed'], '老板是不是看过来了…', () => 0);
+        bubbleText = formatVoicedBubble('💧', peekLine);
         isHoverPeek = true;
+      } else if (antic.slackingKind === 'signature' && antic.signaturePose) {
+        pose = antic.signaturePose;
       } else if (antic.slackingKind === 'nap') {
         pose = elapsedMs % 4000 < 1200 ? 'yawn' : 'sleeping';
       } else if (antic.slackingKind === 'boba') {
@@ -242,7 +362,7 @@ export function resolveAnticRenderState(
       if (elapsedMs < 1700) {
         pose = 'dizzy';
       } else if (elapsedMs < 3300) {
-        pose = characterId === 'claude' ? 'sorry' : 'puffed';
+        pose = characterId.startsWith('claude') ? 'sorry' : 'puffed';
       } else {
         pose = 'roll_call';
       }

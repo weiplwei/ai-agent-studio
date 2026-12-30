@@ -48,9 +48,9 @@ describe('B1 Recreation Club local entertainment & zero-fabrication invariants',
     }
   });
 
-  it('never assigns a solo player to Ping-Pong OR Esports across any count/seed and supports spectators for up to 10 idle players', () => {
+  it('never assigns a solo player to Ping-Pong OR Esports across any count/seed and supports spectators for all idle players', () => {
     const roster = createDefaultRoster();
-    for (let idleCount = 0; idleCount <= 10; idleCount += 1) {
+    for (let idleCount = 0; idleCount <= roster.length; idleCount += 1) {
       const subset = roster.slice(0, idleCount).map((r) => ({
         key: `roster:${r.id}`,
         name: r.name,
@@ -77,17 +77,17 @@ describe('B1 Recreation Club local entertainment & zero-fabrication invariants',
       }
     }
 
-    // 10 idle players: all 4 rooms have 2 players + 2 spectators/yoga extras
-    const tenIdle = roster.map((r) => ({ key: `roster:${r.id}`, name: r.name, wantLounge: true }));
-    const st10 = createClubState(1000);
-    syncClubParticipants(st10, tenIdle, new Map(), 1000);
+    // All idle players: all 4 rooms have 2 players + remaining spectators/yoga extras
+    const allIdle = roster.map((r) => ({ key: `roster:${r.id}`, name: r.name, wantLounge: true }));
+    const stAll = createClubState(1000);
+    syncClubParticipants(stAll, allIdle, new Map(), 1000);
     let totalExtra = 0;
     for (const r of CLUB_ROOMS) {
-      expect(st10.rooms[r.id].leftKey).toBeTruthy();
-      expect(st10.rooms[r.id].rightKey).toBeTruthy();
-      totalExtra += st10.rooms[r.id].extraKeys.length;
+      expect(stAll.rooms[r.id].leftKey).toBeTruthy();
+      expect(stAll.rooms[r.id].rightKey).toBeTruthy();
+      totalExtra += stAll.rooms[r.id].extraKeys.length;
     }
-    expect(totalExtra).toBe(2);
+    expect(totalExtra).toBe(roster.length - 8);
   });
 
   it('auto-pairs manually dropped Ping-Pong/Esports players, guards solo fallback, and guards empty B1 cheer', () => {

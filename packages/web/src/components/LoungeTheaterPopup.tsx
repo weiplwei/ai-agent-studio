@@ -6,6 +6,7 @@ import {
 } from '../studio/crosspet-sprites.js';
 import type { LoungeActionKind, SlackingKind } from '../studio/lounge-antics.js';
 import { CrossPetImg } from './CrossPetImg.js';
+import { useStudioLang } from '../studio/i18n.js';
 
 export interface LoungeTheaterScene {
   id: number;
@@ -37,9 +38,23 @@ const KIND_BADGE: Record<LoungeTheaterScene['kind'], string> = {
   rally: '📢 大喇叭点名',
   catch: '🕵️ 摸鱼抓包',
   coax: '🫧 温柔摸头',
+  signature: '✨ 招牌小动作',
+  pair_chat: '💬 休息区闲聊',
+};
+
+const KIND_BADGE_EN: Record<LoungeTheaterScene['kind'], string> = {
+  bonk: '🪵 Gentle Bonk',
+  whip: '💘 Supervision',
+  noodle_dance: '🍜 Noodle Dance',
+  rally: '📢 Roll Call',
+  catch: '🕵️ Caught Slacking',
+  coax: '🫧 Head Pat',
+  signature: '✨ Signature Move',
+  pair_chat: '💬 Lounge Banter',
 };
 
 export const LoungeTheaterPopup: React.FC<LoungeTheaterPopupProps> = ({ scene, onClose }) => {
+  const { isEn, t } = useStudioLang();
   const [imgFailedId, setImgFailedId] = useState<number | null>(null);
 
   if (!scene) return null;
@@ -49,19 +64,23 @@ export const LoungeTheaterPopup: React.FC<LoungeTheaterPopupProps> = ({ scene, o
   const showLocalSticker = Boolean(scene.mediaUrl) && imgFailedId !== scene.id;
 
   return (
-    <aside className="lounge-theater-card" aria-label="休息区小剧场" role="dialog" aria-modal="false">
+    <aside className="lounge-theater-card" aria-label={t('休息区小剧场', 'Lounge Theater')} role="dialog" aria-modal="false">
       <div className="lounge-theater-header">
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-          <span>🎬 休息区小剧场</span>
+          <span>🎬 {t('休息区小剧场', 'Lounge Theater')}</span>
           <span className="status-badge amber" style={{ fontSize: 10, padding: '1px 7px' }}>
-            {scene.isDormBed && scene.kind === 'catch' ? '🛏️ 躲进被窝' : KIND_BADGE[scene.kind]}
+            {scene.isDormBed && scene.kind === 'catch'
+              ? t('🛏️ 躲进被窝', '🛏️ Cozy Under Covers')
+              : isEn
+                ? KIND_BADGE_EN[scene.kind]
+                : KIND_BADGE[scene.kind]}
           </span>
         </div>
         <button
           type="button"
           className="cozy-btn"
           style={{ padding: '2px 7px', fontSize: 11 }}
-          aria-label="关闭休息区小剧场"
+          aria-label={t('关闭休息区小剧场', 'Close lounge theater')}
           onClick={onClose}
         >
           ✕
@@ -111,10 +130,10 @@ export const LoungeTheaterPopup: React.FC<LoungeTheaterPopupProps> = ({ scene, o
         <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 2 }}>{scene.subtitle}</div>
         <div style={{ fontSize: 10, color: '#8F5C0C', marginTop: 3 }}>
           {showLocalSticker && scene.fileName
-            ? `本地素材：${scene.fileName} · 0 Token`
+            ? t(`本地素材：${scene.fileName} · 0 Token`, `Local sticker: ${scene.fileName} · 0 Token`)
             : scene.loading
-              ? '正在读取本地素材剧场…'
-              : '内置 CrossPet 剧场 · 0 Token'}
+              ? t('正在读取本地素材剧场…', 'Loading local sticker…')
+              : t('内置 CrossPet 剧场 · 0 Token', 'Built-in CrossPet Theater · 0 Token')}
         </div>
       </div>
 

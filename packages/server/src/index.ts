@@ -4,12 +4,28 @@ import { JsonStore } from './storage/json-store.js';
 import { StudioEventBus } from './core/event-bus.js';
 import { StudioEngine } from './core/studio-engine.js';
 import { HostLivenessGuard, parseLoopbackAddress } from './core/host-liveness.js';
+import {
+  STUDIO_VERSION,
+  createShutdownSecret,
+  handoffStaleHostBoundServer,
+  probeStudioHealth,
+  readRuntimeRecord,
+  removeRuntimeRecordIfOwned,
+  writeRuntimeRecord,
+} from './core/runtime-lock.js';
 import { TranscriptAdapter } from './adapters/transcript-adapter.js';
 import { ConversationApiAdapter } from './adapters/conversation-api-adapter.js';
 import { DemoAdapter } from './adapters/demo-adapter.js';
 import { startStudioHttpWsServer } from './api/http-ws-server.js';
 
-export { HostLivenessGuard, parseLoopbackAddress };
+export {
+  HostLivenessGuard,
+  STUDIO_VERSION,
+  handoffStaleHostBoundServer,
+  parseLoopbackAddress,
+  probeStudioHealth,
+  readRuntimeRecord,
+};
 export {
   listLoungeStickers,
   matchLoungeSticker,
@@ -24,9 +40,20 @@ export async function bootStudioServer(
     extraPorts?: number[];
     preferSingleFileHtml?: boolean;
     sidecarToken?: string;
+    version?: string;
+    onShutdownRequest?: (reason: string) => void;
   } = {},
 ) {
-  const { processEnv, hostBound, extraPorts = [], preferSingleFileHtml, sidecarToken, ...configOverrides } = overrides;
+  const {
+    processEnv,
+    hostBound,
+    extraPorts = [],
+    preferSingleFileHtml,
+    sidecarToken,
+    version = STUDIO_VERSION,
+    onShutdownRequest,
+    ...configOverrides
+  } = overrides;
   const config = loadConfig(configOverrides);
   const store = new JsonStore(config.dataDir);
   const bus = new StudioEventBus();
@@ -123,11 +150,16 @@ export async function bootStudioServer(
   }, 4000);
   syncTimer.unref?.();
 
+  const shutdownSecret = hostBound ? createShutdownSecret() : undefined;
+
   const serverHandle = await startStudioHttpWsServer({
     host: config.host,
     port: config.port,
     webDistDir: config.webDistDir,
     hostBound,
+    version,
+    shutdownSecret,
+    onShutdownRequest,
     preferSingleFileHtml,
     sidecarToken,
     engine,
@@ -135,6 +167,18 @@ export async function bootStudioServer(
     conversationApi,
     demoAdapter,
   });
+
+  if (hostBound && shutdownSecret) {
+    writeRuntimeRecord({
+      pid: process.pid,
+      port: serverHandle.port,
+      version,
+      hostBound: true,
+      webDistDir: config.webDistDir,
+      shutdownSecret,
+      startedAt: new Date().toISOString(),
+    });
+  }
 
   const extraHandles: Array<Awaited<ReturnType<typeof startStudioHttpWsServer>>> = [];
   for (const ep of extraPorts) {
@@ -145,6 +189,9 @@ export async function bootStudioServer(
         port: ep,
         webDistDir: config.webDistDir,
         hostBound,
+        version,
+        shutdownSecret,
+        onShutdownRequest,
         preferSingleFileHtml,
         sidecarToken,
         engine,
@@ -153,6 +200,17 @@ export async function bootStudioServer(
         demoAdapter,
       });
       extraHandles.push(h);
+      if (hostBound && shutdownSecret) {
+        writeRuntimeRecord({
+          pid: process.pid,
+          port: h.port,
+          version,
+          hostBound: true,
+          webDistDir: config.webDistDir,
+          shutdownSecret,
+          startedAt: new Date().toISOString(),
+        });
+      }
     } catch {
       // Non-fatal if secondary bridge port (e.g. 4318) is already held
     }
@@ -163,6 +221,12 @@ export async function bootStudioServer(
     demoAdapter.stop();
     transcriptAdapter.stop();
     engine.dispose();
+    if (hostBound && shutdownSecret) {
+      removeRuntimeRecordIfOwned(serverHandle.port, shutdownSecret);
+      for (const h of extraHandles) {
+        removeRuntimeRecordIfOwned(h.port, shutdownSecret);
+      }
+    }
     await Promise.all([serverHandle.close(), ...extraHandles.map((h) => h.close())]);
   };
 

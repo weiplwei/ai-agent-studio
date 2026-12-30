@@ -47,22 +47,31 @@ export type ModelTierKey = 'high' | 'balanced' | 'fast';
 export type CrossPetCharacterId =
   | 'gemini'
   | 'gemini-magician'
+  | 'gemini-antigravity'
+  | 'gemini-navigator'
+  | 'gemini-winter'
   | 'claude'
   | 'claude-saint'
+  | 'claude-antlers'
   | 'deepseek'
   | 'deepseek-hoodie'
   | 'deepseek-knit'
   | 'deepseek-pajamas'
   | 'deepseek-winter'
+  | 'deepseek-gift'
   | 'gpt'
   | 'gpt-astra'
   | 'gpt-onesie'
+  | 'gpt-miracle'
   | 'kimi'
+  | 'kimi-street'
   | 'grok'
   | 'glm'
   | 'doubao'
   | 'qwen'
-  | 'minimax';
+  | 'qwen-office'
+  | 'minimax'
+  | 'hunyuan';
 
 export interface AvatarAppearance {
   crosspetId?: CrossPetCharacterId;
@@ -254,10 +263,12 @@ export type WeatherMode = 'clear' | 'rain' | 'snow' | 'sakura';
 export type AvatarStyle = 'crosspet' | 'chibi_vector';
 export type BackdropStyle = 'illustrated' | 'procedural';
 export type SceneMode = 'isometric' | 'dollhouse';
+export type StudioLanguage = 'zh' | 'en';
 
 export interface StudioSettings {
   maxConcurrency: number;
   maxVisibleAgents: number;
+  language?: StudioLanguage;
   avatarStyle: AvatarStyle;
   backdropStyle?: BackdropStyle;
   sceneMode?: SceneMode;

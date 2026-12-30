@@ -13,6 +13,11 @@ import {
   renderMegaphoneBurst,
   renderNoodleCupCostume,
 } from './lounge-effects.js';
+import {
+  getExtraFloorBadgeLabel,
+  getStudioLang,
+  tx,
+} from './i18n.js';
 
 export interface ChibiClubMotion {
   poseOverride: CrossPetPose;
@@ -67,6 +72,7 @@ export interface ChibiDrawParams {
   phaseOffsetMs?: number;
   skipOverlay?: boolean;
   loungeAntic?: ActorLoungeRenderState | null;
+  pairChat?: { bubbleText: string | null; poseOverride: CrossPetPose } | null;
   grabState?: ChibiGrabState | null;
 }
 
@@ -89,6 +95,7 @@ export function renderChibiCharacter(ctx: CanvasRenderingContext2D, p: ChibiDraw
 
   const activeAntic = !isLiveBound && workState === 'idle' ? p.loungeAntic ?? null : null;
   const grab = p.grabState?.active ? p.grabState : null;
+  const pairChat = !grab && !activeAntic && !isLiveBound && workState === 'idle' ? p.pairChat ?? null : null;
 
   if (avatarStyle === 'crosspet') {
     const charId = appearance.crosspetId ?? 'doubao';
@@ -105,9 +112,11 @@ export function renderChibiCharacter(ctx: CanvasRenderingContext2D, p: ChibiDraw
       ? resolveSafePoseForCharacter(charId, grab.dizzy ? 'dizzy' : 'float')
       : activeAntic
         ? resolveSafePoseForCharacter(charId, activeAntic.poseOverride)
-        : p.clubMotion
-          ? resolveSafePoseForCharacter(charId, p.clubMotion.poseOverride)
-          : basePose;
+        : pairChat
+          ? resolveSafePoseForCharacter(charId, pairChat.poseOverride)
+          : p.clubMotion
+            ? resolveSafePoseForCharacter(charId, p.clubMotion.poseOverride)
+            : basePose;
     const sprite = getCrossPetImage(charId, pose);
     if (sprite) {
       renderCrossPetSprite(ctx, p, sprite, facingLeft, grab ? null : activeAntic);
@@ -383,6 +392,10 @@ export function renderCharacterOverlay(
   const activeAntic = !isLiveBound && workState === 'idle' ? p.loungeAntic ?? null : null;
   const grab = p.grabState?.active ? p.grabState : null;
   const club = !grab ? p.clubMotion ?? null : null;
+  const pairChat =
+    !grab && !activeAntic && !club?.dormReaction && !isLiveBound && workState === 'idle'
+      ? p.pairChat ?? null
+      : null;
   const spriteH = club?.spriteHeight ?? p.spriteHeight ?? CROSSPET_SPRITE_HEIGHT;
   const charId = p.appearance.crosspetId ?? 'doubao';
   const basePose = resolveCrossPetPose(
@@ -398,9 +411,11 @@ export function renderCharacterOverlay(
     ? resolveSafePoseForCharacter(charId, grab.dizzy ? 'dizzy' : 'float')
     : activeAntic
       ? resolveSafePoseForCharacter(charId, activeAntic.poseOverride)
-      : club
-        ? resolveSafePoseForCharacter(charId, club.poseOverride)
-        : basePose;
+      : pairChat
+        ? resolveSafePoseForCharacter(charId, pairChat.poseOverride)
+        : club
+          ? resolveSafePoseForCharacter(charId, club.poseOverride)
+          : basePose;
   const isCrossPet = avatarStyle === 'crosspet' && Boolean(getCrossPetImage(charId, resolvedPose));
   const bounce = reducedMotion
     ? 0
@@ -463,11 +478,13 @@ export function renderCharacterOverlay(
       renderComicBubble(ctx, cx, badgeY + 4, club.dormReaction.bubbleText, 'whip');
     }
   } else if (isDormBed && club?.isDormHoverPeek) {
-    renderComicBubble(ctx, cx, badgeY + 4, '👀 唔…老板来了？', 'alert');
+    renderComicBubble(ctx, cx, badgeY + 4, tx('👀 唔…老板来了？', '👀 Uh… is the Boss here?'), 'alert');
+  } else if (pairChat?.bubbleText) {
+    renderComicBubble(ctx, cx, badgeY + 4, pairChat.bubbleText, 'coax');
   } else if (isDormBed) {
     renderCompactSleepZz(ctx, cx, y - spriteH + bounce, nowMs, phaseOffsetMs, reducedMotion);
   } else if (p.duelBadge && !isLiveBound) {
-    renderDuelTag(ctx, cx, badgeY, p.duelBadge);
+    renderDuelTag(ctx, cx, badgeY, getExtraFloorBadgeLabel(p.duelBadge));
   } else {
     renderOverheadBadge(ctx, cx, badgeY, workState, isLiveBound, nowMs, reducedMotion, p.stepProgress);
   }
@@ -752,90 +769,91 @@ function renderOverheadBadge(
   const floatY = reducedMotion ? 0 : Math.sin(nowMs * 0.006) * 1.8;
   const by = y + floatY;
 
+  const isEn = getStudioLang() === 'en';
   let bg = '#FFFDF8';
   let border = '#5C4330';
   let fg = '#4A3525';
-  let symbol = '⋯ 处理中';
+  let symbol = isEn ? '⋯ Working' : '⋯ 处理中';
 
   switch (state) {
     case 'awaiting_approval':
       bg = '#F6AD55';
       border = '#B45309';
       fg = '#4A2500';
-      symbol = '⚠ 待审批';
+      symbol = isEn ? '⚠ Approval' : '⚠ 待审批';
       break;
     case 'error':
       bg = '#E05252';
       border = '#991B1B';
       fg = '#FFFFFF';
-      symbol = '✕ 出错';
+      symbol = isEn ? '✕ Error' : '✕ 出错';
       break;
     case 'completed':
       bg = '#4EA885';
       border = '#2F6653';
       fg = '#FFFFFF';
-      symbol = '✓ 已完成';
+      symbol = isEn ? '✓ Done' : '✓ 已完成';
       break;
     case 'coding':
       bg = '#E6F5EE';
       border = '#3C886B';
       fg = '#235342';
-      symbol = '</> 编码中';
+      symbol = isEn ? '</> Coding' : '</> 编码中';
       break;
     case 'reading':
       bg = '#EBF3F8';
       border = '#4A7C9B';
       fg = '#284C63';
-      symbol = '📖 读代码';
+      symbol = isEn ? '📖 Reading' : '📖 读代码';
       break;
     case 'researching':
       bg = '#EFEBF8';
       border = '#6D5B97';
       fg = '#4B3C70';
-      symbol = '🔍 查资料';
+      symbol = isEn ? '🔍 Research' : '🔍 查资料';
       break;
     case 'testing':
       bg = '#E6F5EE';
       border = '#3C886B';
       fg = '#235342';
-      symbol = '🧪 跑测试';
+      symbol = isEn ? '🧪 Testing' : '🧪 跑测试';
       break;
     case 'planning':
       bg = '#FFF4DA';
       border = '#C58B1E';
       fg = '#7A4D08';
-      symbol = '📋 规划中';
+      symbol = isEn ? '📋 Planning' : '📋 规划中';
       break;
     case 'running_command':
       bg = '#EBF0F5';
       border = '#4A627A';
       fg = '#2D3F52';
-      symbol = '>_ 跑命令';
+      symbol = isEn ? '>_ Running' : '>_ 跑命令';
       break;
     case 'waiting':
       bg = '#FFF4DC';
       border = '#C58B1E';
       fg = '#7A4D08';
-      symbol = '⏳ 等待中';
+      symbol = isEn ? '⏳ Waiting' : '⏳ 等待中';
       break;
     case 'submitting':
       bg = '#E6F5EE';
       border = '#3C886B';
       fg = '#235342';
-      symbol = '📤 交付中';
+      symbol = isEn ? '📤 Shipping' : '📤 交付中';
       break;
     case 'processing':
     case 'unknown':
       bg = '#F3ECE2';
       border = '#7A6250';
       fg = '#5C4330';
-      symbol = '⋯ 处理中';
+      symbol = isEn ? '⋯ Working' : '⋯ 处理中';
       break;
     default:
       bg = '#F3ECE2';
       border = '#7A6250';
       fg = '#5C4330';
-      symbol = '• 运行中';
+      symbol = isEn ? '• Active' : '• 运行中';
   }
 
   ctx.save();

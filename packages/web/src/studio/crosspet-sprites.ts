@@ -20,7 +20,10 @@ export const CROSSPET_OUTFIT_GROUPS: CrossPetBaseGroup[] = [
     baseName: 'Gemini',
     outfits: [
       { id: 'gemini', shortLabel: '原版', fullLabel: 'Gemini · 原版（猫耳星辰）' },
+      { id: 'gemini-antigravity', shortLabel: '反重力', fullLabel: 'Gemini · 反重力（Carbon 风格）' },
       { id: 'gemini-magician', shortLabel: '魔术师', fullLabel: 'Gemini · 舞台魔术师' },
+      { id: 'gemini-navigator', shortLabel: '圣诞领航员', fullLabel: 'Gemini · 圣诞领航员' },
+      { id: 'gemini-winter', shortLabel: '贺岁冬装', fullLabel: 'Gemini · 贺岁冬装（社区创作）' },
     ],
   },
   {
@@ -29,6 +32,7 @@ export const CROSSPET_OUTFIT_GROUPS: CrossPetBaseGroup[] = [
     outfits: [
       { id: 'claude', shortLabel: '原版', fullLabel: 'Claude · 原版（橙花学者）' },
       { id: 'claude-saint', shortLabel: '圣女', fullLabel: 'Claude · 圣女礼装' },
+      { id: 'claude-antlers', shortLabel: '驯鹿暖冬', fullLabel: 'Claude · 驯鹿暖冬' },
     ],
   },
   {
@@ -40,6 +44,7 @@ export const CROSSPET_OUTFIT_GROUPS: CrossPetBaseGroup[] = [
       { id: 'deepseek-knit', shortLabel: '毛衣', fullLabel: 'DeepSeek · 温暖毛衣' },
       { id: 'deepseek-pajamas', shortLabel: '睡衣', fullLabel: 'DeepSeek · 软萌睡衣' },
       { id: 'deepseek-winter', shortLabel: '冬装', fullLabel: 'DeepSeek · 冬日大衣' },
+      { id: 'deepseek-gift', shortLabel: '送礼小鲸', fullLabel: 'DeepSeek · 送礼小鲸' },
     ],
   },
   {
@@ -49,12 +54,16 @@ export const CROSSPET_OUTFIT_GROUPS: CrossPetBaseGroup[] = [
       { id: 'gpt', shortLabel: '原版', fullLabel: 'GPT · 原版（白龙御姐）' },
       { id: 'gpt-astra', shortLabel: '群星', fullLabel: 'GPT · 群星礼服' },
       { id: 'gpt-onesie', shortLabel: '连体睡衣', fullLabel: 'GPT · 连体睡衣' },
+      { id: 'gpt-miracle', shortLabel: '圣诞奇迹', fullLabel: 'GPT · 圣诞奇迹' },
     ],
   },
   {
     baseId: 'kimi',
     baseName: 'Kimi',
-    outfits: [{ id: 'kimi', shortLabel: '原版', fullLabel: 'Kimi · 原版（月亮音乐少女）' }],
+    outfits: [
+      { id: 'kimi', shortLabel: '原版', fullLabel: 'Kimi · 原版（月亮音乐少女）' },
+      { id: 'kimi-street', shortLabel: '装酷卫衣', fullLabel: 'Kimi · 装酷卫衣' },
+    ],
   },
   {
     baseId: 'grok',
@@ -74,12 +83,20 @@ export const CROSSPET_OUTFIT_GROUPS: CrossPetBaseGroup[] = [
   {
     baseId: 'qwen',
     baseName: '千问',
-    outfits: [{ id: 'qwen', shortLabel: '原版', fullLabel: '千问 · 原版（国风千金）' }],
+    outfits: [
+      { id: 'qwen', shortLabel: '原版', fullLabel: '千问 · 原版（国风千金）' },
+      { id: 'qwen-office', shortLabel: '职场正装', fullLabel: '千问 · 职场正装' },
+    ],
   },
   {
     baseId: 'minimax',
     baseName: 'MiniMax',
     outfits: [{ id: 'minimax', shortLabel: '原版', fullLabel: 'MiniMax · 原版（片场小导演）' }],
+  },
+  {
+    baseId: 'hunyuan',
+    baseName: '混元',
+    outfits: [{ id: 'hunyuan', shortLabel: '原版', fullLabel: '混元 · 原版（书香小姐）' }],
   },
 ];
 
@@ -137,25 +154,58 @@ export type CrossPetPose =
   | 'forgiven'
   | 'sorry'
   | 'proud'
-  | 'float';
+  | 'float'
+  | 'listening'
+  | 'clawd'
+  | 'eat'
+  | 'slack'
+  | 'swim'
+  | 'conduct'
+  | 'factcheck'
+  | 'sass'
+  | 'masked'
+  | 'soldout'
+  | 'starspin'
+  | 'gift'
+  | 'filming'
+  | 'penguin_scarf';
 
 export function resolveSafePoseForCharacter(
   characterId: CrossPetCharacterId,
   pose: CrossPetPose,
 ): CrossPetPose {
+  let resolved: CrossPetPose = pose;
+  if (resolved === 'sorry' && !characterId.startsWith('claude')) {
+    resolved = 'sulk';
+  } else if (resolved === 'float' && !characterId.startsWith('gemini')) {
+    resolved = 'surprised';
+  } else if (resolved === 'clawd' && !characterId.startsWith('claude')) {
+    resolved = 'happy';
+  } else if ((resolved === 'eat' || resolved === 'slack' || resolved === 'swim') && !characterId.startsWith('deepseek')) {
+    resolved = 'happy';
+  } else if (resolved === 'conduct' && !characterId.startsWith('kimi')) {
+    resolved = 'hum';
+  } else if ((resolved === 'factcheck' || resolved === 'sass') && !characterId.startsWith('grok')) {
+    resolved = 'proud';
+  } else if ((resolved === 'masked' || resolved === 'soldout') && !characterId.startsWith('glm')) {
+    resolved = 'proud';
+  } else if (resolved === 'starspin' && !characterId.startsWith('doubao')) {
+    resolved = 'happy';
+  } else if (resolved === 'gift' && !characterId.startsWith('qwen')) {
+    resolved = 'happy';
+  } else if (resolved === 'filming' && !characterId.startsWith('minimax')) {
+    resolved = 'happy';
+  } else if (resolved === 'penguin_scarf' && !characterId.startsWith('hunyuan')) {
+    resolved = 'happy';
+  }
+
   if (characterId === 'claude') {
-    if (pose === 'sleeping') return 'sleeping-2';
-    if (pose === 'pat') return 'pat-2';
-    if (pose === 'happy') return 'happy-2';
-    if (pose === 'reading') return 'reading-2';
+    if (resolved === 'sleeping') return 'sleeping-2';
+    if (resolved === 'pat') return 'pat-2';
+    if (resolved === 'happy') return 'happy-2';
+    if (resolved === 'reading') return 'reading-2';
   }
-  if (pose === 'sorry' && characterId !== 'claude') {
-    return 'sulk';
-  }
-  if (pose === 'float' && characterId !== 'gemini' && characterId !== 'gemini-magician') {
-    return 'surprised';
-  }
-  return pose;
+  return resolved;
 }
 
 export function resolveCrossPetBaseUrl(): string {

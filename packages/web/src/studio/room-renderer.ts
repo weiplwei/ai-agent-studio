@@ -1,4 +1,5 @@
 import type { DayNightMode, OfficeTheme } from '@studio/shared';
+import { getDepartmentLabel } from './i18n.js';
 import {
   MAP_COLS,
   MAP_ROWS,
@@ -445,12 +446,13 @@ export function renderGlassTileSegment(
 export function renderRoomLabels(ctx: CanvasRenderingContext2D, activeRooms: Set<string>): void {
   for (const room of ROOMS) {
     const isHot = activeRooms.has(room.id);
+    const labelText = getDepartmentLabel(room.id);
     const tx = room.labelTile ? room.labelTile.tx + 0.5 : room.x + room.w * 0.5;
     const ty = room.labelTile ? room.labelTile.ty + 0.5 : room.y + room.h - 0.6;
     const labelPos = tileToScreen(tx, ty);
     ctx.save();
     ctx.font = '700 10px "PingFang SC", "Microsoft YaHei UI", sans-serif';
-    const textW = ctx.measureText(room.label).width;
+    const textW = ctx.measureText(labelText).width;
     const pillW = textW + 14;
     const pillH = 17;
     const px = labelPos.x - pillW / 2;
@@ -464,7 +466,7 @@ export function renderRoomLabels(ctx: CanvasRenderingContext2D, activeRooms: Set
     ctx.fillStyle = isHot ? '#FFFFFF' : '#5C4330';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(room.label, labelPos.x, labelPos.y + 0.5);
+    ctx.fillText(labelText, labelPos.x, labelPos.y + 0.5);
     ctx.restore();
   }
 }

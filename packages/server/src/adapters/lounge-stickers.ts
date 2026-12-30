@@ -39,6 +39,7 @@ const CHARACTER_ALIASES: Record<string, string[]> = {
   kimi: ['kimi'],
   doubao: ['doubao', '豆包'],
   minimax: ['minimax'],
+  hunyuan: ['hunyuan', '混元', '腾讯'],
 };
 
 function getAliasesForCharacter(charId?: string): string[] {

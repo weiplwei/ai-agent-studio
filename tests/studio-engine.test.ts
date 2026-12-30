@@ -125,9 +125,11 @@ describe('StudioEngine & HookAdapter', () => {
     expect(restored.roster.find((r) => r.id === 'emp-arch')?.name).toBe('GPT');
     expect(restored.roster.find((r) => r.id === 'emp-dev-1')?.name).toBe('Claude');
     expect(restored.roster.find((r) => r.id === 'emp-dev-2')?.name).toBe('DeepSeek');
+    expect(restored.roster.find((r) => r.id === 'emp-hunyuan')?.name).toBe('混元');
+    expect(restored.roster.find((r) => r.id === 'emp-hunyuan')?.appearance.crosspetId).toBe('hunyuan');
 
-    // Legacy roster.json missing capabilityBasis / with old names should migrate cleanly
-    const legacyRoster = structuredClone(restored.roster);
+    // Legacy roster.json missing capabilityBasis / with old names / missing newly added permanent staff should migrate cleanly
+    const legacyRoster = structuredClone(restored.roster.filter((r) => r.id !== 'emp-hunyuan'));
     legacyRoster[0].name = '小岚 (Lan)';
     delete legacyRoster[0].capabilityBasis;
     delete legacyRoster[0].appearance.crosspetId;
@@ -143,6 +145,8 @@ describe('StudioEngine & HookAdapter', () => {
     expect(loaded3.roster[1].name).toBe('GPT');
     expect(loaded3.roster[1].appearance.crosspetId).toBe('gpt');
     expect(loaded3.roster[1].reportsTo).toBe('Gemini (反重力总指挥)');
+    expect(loaded3.roster.find((r) => r.id === 'emp-hunyuan')?.name).toBe('混元');
+    expect(loaded3.roster.find((r) => r.id === 'emp-hunyuan')?.appearance.crosspetId).toBe('hunyuan');
   });
 
   it('compacts oversized history.jsonl above 2 MB while preserving the latest entries', () => {

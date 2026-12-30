@@ -100,6 +100,7 @@ function tryAutoStartStudio(hookEventName) {
         STUDIO_HOST_BOUND: '1',
         STUDIO_PORT: HOOK_PORT,
         STUDIO_WATCH_LS_ADDRESS: process.env.ANTIGRAVITY_LS_ADDRESS || '',
+        STUDIO_WATCH_PPID: process.ppid > 1 ? String(process.ppid) : '',
         ...(fs.existsSync(path.join(bundledWebDir, 'index.html'))
           ? { STUDIO_WEB_DIST_DIR: bundledWebDir }
           : {}),

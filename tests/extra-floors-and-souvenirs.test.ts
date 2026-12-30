@@ -58,8 +58,8 @@ describe('4-area Starlight Dollhouse split, Roof/Dorm portals & Souvenirs', () =
   });
 
   it('exposes hit-testable portals that never swallow lower-floor Dorm actors, plus manual slot overrides and motion', () => {
-    expect(ROOF_SLOTS.length).toBe(10);
-    expect(DORM_SLOTS.length).toBe(10);
+    expect(ROOF_SLOTS.length).toBe(11);
+    expect(DORM_SLOTS.length).toBe(11);
 
     expect(hitTestRoofReturnPortal(ROOF_RETURN_PORTAL.x + 20, ROOF_RETURN_PORTAL.y + 10)).toBe(true);
     expect(hitTestDormReturnPortal(DORM_RETURN_PORTAL.x + 20, DORM_RETURN_PORTAL.y + 10)).toBe(true);
@@ -69,6 +69,7 @@ describe('4-area Starlight Dollhouse split, Roof/Dorm portals & Souvenirs', () =
     // Lower-floor Dorm actors standing near mirror & cabinet must NOT lie inside upper fixture portals
     expect(hitTestDormWardrobePortal(DORM_SLOTS[5].x, DORM_SLOTS[5].y)).toBe(false);
     expect(hitTestDormSouvenirPortal(DORM_SLOTS[8].x, DORM_SLOTS[8].y)).toBe(false);
+    expect(hitTestDormSouvenirPortal(DORM_SLOTS[10].x, DORM_SLOTS[10].y)).toBe(false);
 
     const keys = createDefaultRoster().map((r) => `roster:${r.id}`);
     expect(getRoofActorPlacement(keys, keys[0])).toBeTruthy();

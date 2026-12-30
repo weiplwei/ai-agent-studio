@@ -1,5 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import type { StudioSettings } from '@studio/shared';
+import type { StudioLanguage, StudioSettings } from '@studio/shared';
+import {
+  StudioLangProvider,
+  getStudioLang,
+  setStudioLang,
+} from './studio/i18n.js';
 import {
   StudioCanvas,
   type CameraCommand,
@@ -22,6 +27,7 @@ import {
 import { SouvenirsModal } from './components/SouvenirsModal.js';
 import { studioAudio } from './studio/audio.js';
 import type { CrossPetPose } from './studio/crosspet-sprites.js';
+import { getSignatureActionsForCharacter } from './studio/crosspet-lore.js';
 import {
   loadLoungeStats,
   recordLoungeStat,
@@ -43,6 +49,15 @@ export const App: React.FC = () => {
   const pace = useScenePace();
   const viewportRef = React.useRef<HTMLElement | null>(null);
   const { snapshot, connected, error, mcpState, apiCall, queryApi } = useStudioConnection();
+  const [localLang, setLocalLang] = useState<StudioLanguage>(() => getStudioLang());
+  const activeLang: StudioLanguage = snapshot?.settings.language ?? localLang;
+  const isEn = activeLang === 'en';
+  const t = (zh: string, en: string) => (isEn ? en : zh);
+
+  useEffect(() => {
+    setStudioLang(activeLang);
+  }, [activeLang]);
+
   const [selected, setSelected] = useState<SelectedEntity | null>(null);
   const [loungeTarget, setLoungeTarget] = useState<IdleActorSelection | null>(null);
   const [petTarget, setPetTarget] = useState<PetSelection | null>(null);
@@ -176,6 +191,9 @@ export const App: React.FC = () => {
   };
 
   const recordStatSafe = (kind: 'catch' | LoungeActionKind) => {
+    if (kind === 'noodle_dance' || kind === 'signature' || kind === 'pair_chat') {
+      return;
+    }
     const isDemo = Boolean(snapshot?.isDemo);
     const next = recordLoungeStat(kind, loungeStatsRef.current, isDemo);
     loungeStatsRef.current = next;
@@ -316,13 +334,17 @@ export const App: React.FC = () => {
   }, [snapshot, loungeTarget]);
 
   const handleUpdateSettings = async (patch: Partial<StudioSettings>) => {
+    if (patch.language) {
+      setLocalLang(patch.language);
+      setStudioLang(patch.language);
+    }
     if (patch.sceneMode && patch.sceneMode !== 'dollhouse') {
       setActiveFloor(0);
     }
     try {
       await apiCall('/api/settings', { method: 'POST', body: JSON.stringify(patch) });
     } catch (err) {
-      showToast(err instanceof Error ? err.message : '更新设置失败');
+      showToast(err instanceof Error ? err.message : t('更新设置失败', 'Failed to update settings'));
     }
   };
 
@@ -348,15 +370,20 @@ export const App: React.FC = () => {
     return (
       <div className="studio-viewport" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 12 }}>
         <div style={{ fontSize: 40 }}>🏡</div>
-        <div style={{ fontWeight: 800, fontSize: 18 }}>正在启动 AI Agent Studio · 反重力版…</div>
+        <div style={{ fontWeight: 800, fontSize: 18 }}>
+          {t('正在启动 AI Agent Studio · 反重力版…', 'Starting AI Agent Studio · Antigravity…')}
+        </div>
         <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-          {error ? `等待本地服务连接 (${error})` : '正在同步 Antigravity 真实会话状态'}
+          {error
+            ? t(`等待本地服务连接 (${error})`, `Waiting for local server (${error})`)
+            : t('正在同步 Antigravity 真实会话状态', 'Syncing live Antigravity session state')}
         </div>
       </div>
     );
   }
 
   return (
+    <StudioLangProvider lang={activeLang}>
     <main className="studio-viewport" ref={viewportRef}>
       <StudioCanvas
         snapshot={snapshot}
@@ -388,10 +415,13 @@ export const App: React.FC = () => {
           else if (evt.kind === 'coax') souvenirNote = tryEarnSouvenir('coax').note;
           else if (evt.kind === 'rally') souvenirNote = tryEarnSouvenir('rally').note;
           showToast(souvenirNote ? `${evt.message} · ${souvenirNote}` : evt.message);
+          if (evt.kind === 'signature' || evt.kind === 'pair_chat') {
+            return;
+          }
 
           const sceneId = ++theaterSeqRef.current;
           const durationMs = evt.kind === 'whip' ? 6400 : evt.kind === 'coax' || evt.kind === 'catch' ? 4200 : 5200;
-          const fallbackPoseMap: Record<typeof evt.kind, CrossPetPose> = {
+          const fallbackPoseMap: Record<Exclude<typeof evt.kind, 'signature' | 'pair_chat'>, CrossPetPose> = {
             bonk: 'dizzy',
             whip: 'swamped_left',
             noodle_dance: 'happy',
@@ -460,7 +490,11 @@ export const App: React.FC = () => {
           setSelected(null);
           setLoungeTarget(null);
           setPetTarget(null);
-          showToast(mode === 'demo' ? '已进入演示模式（完全隔离，不影响真实数据）' : '已切换回真实运行模式');
+          showToast(
+            mode === 'demo'
+              ? t('已进入演示模式（完全隔离，不影响真实数据）', 'Demo mode enabled (isolated from live data)')
+              : t('已切换回真实运行模式', 'Switched back to Live mode'),
+          );
         }}
         onUpdateSettings={handleUpdateSettings}
         onFocusLive={handleFocusLive}
@@ -478,10 +512,13 @@ export const App: React.FC = () => {
       {showLegend && (
         <div className="legend-chip">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-            <span><strong>操作提示：</strong>拖动抓员工/萌宠 · 点空白拖视角 · 滚轮缩放</span>
+            <span>
+              <strong>{t('操作提示：', 'Controls: ')}</strong>
+              {t('拖动抓员工/萌宠 · 点空白拖视角 · 滚轮缩放', 'Drag staff/pets · Drag blank to pan · Scroll to zoom')}
+            </span>
             <button
               type="button"
-              aria-label="关闭操作提示"
+              aria-label={t('关闭操作提示', 'Dismiss tips')}
               onClick={() => setShowLegend(false)}
               style={{
                 border: 'none',
@@ -497,7 +534,9 @@ export const App: React.FC = () => {
             </button>
           </div>
           <div style={{ marginTop: 3 }}>
-            <span style={{ color: '#2F6653', fontWeight: 700 }}>● 绿圈</span>=真实运行 · <span style={{ color: '#B87314', fontWeight: 700 }}>● 琥珀圈</span>=演示运行 · 点击或拎起休息员工可互动
+            <span style={{ color: '#2F6653', fontWeight: 700 }}>{t('● 绿圈', '● Green')}</span>={t('真实运行', 'Live')} ·{' '}
+            <span style={{ color: '#B87314', fontWeight: 700 }}>{t('● 琥珀圈', '● Amber')}</span>={t('演示运行', 'Demo')} ·{' '}
+            {t('点击或拎起休息员工可互动', 'Click or drag idle staff to interact')}
           </div>
         </div>
       )}
@@ -505,12 +544,12 @@ export const App: React.FC = () => {
       {(snapshot.settings.sceneMode ?? 'isometric') === 'dollhouse' && (
         <nav
           className="floor-nav-pill"
-          aria-label="浮岛楼层导航"
+          aria-label={t('浮岛楼层导航', 'Dollhouse floor navigation')}
           data-carrying={Boolean(grabbingActor)}
         >
           {([
-            [4, '☁️', 'roof', areaCounts.roof, '星愿天台花园（可拖入空闲员工或萌宠 · 快捷键 4）'],
-            [0, '🏛️', 'main', areaCounts.main, '整栋浮岛主楼（可拖入空闲员工或萌宠 · 快捷键 M）'],
+            [4, '☁️', 'roof', areaCounts.roof, t('星愿天台花园（可拖入空闲员工或萌宠 · 快捷键 4）', '4F Starlight Roof Garden (Drop staff/pets · Key 4)')],
+            [0, '🏛️', 'main', areaCounts.main, t('整栋浮岛主楼（可拖入空闲员工或萌宠 · 快捷键 M）', 'Main Dollhouse Building (Drop staff/pets · Key M)')],
           ] as Array<[DollhouseFloor, string, string, number, string]>).map(([fl, label, dropKey, cnt, tip]) => (
             <button
               key={fl}
@@ -527,9 +566,9 @@ export const App: React.FC = () => {
             </button>
           ))}
           {activeFloor >= 0 && activeFloor <= 3 && ([
-            [3, '3F', '3F 架构 / HQ / 情报'],
-            [2, '2F', '2F 设计 / 开发 / 文档'],
-            [1, '1F', '1F 测试 / 休息区 / 草坪'],
+            [3, '3F', t('3F 架构 / HQ / 情报', '3F Architecture / HQ / Research')],
+            [2, '2F', t('2F 设计 / 开发 / 文档', '2F Design / Engineering / Docs')],
+            [1, '1F', t('1F 测试 / 休息区 / 草坪', '1F QA / Café Lounge / Lawn')],
           ] as Array<[DollhouseFloor, string, string]>).map(([fl, label, tip]) => (
             <button
               key={fl}
@@ -548,7 +587,7 @@ export const App: React.FC = () => {
             type="button"
             data-drop-floor="club"
             data-drop-hover={grabbingActor?.hoverDropFloor === 'club' ? 'true' : undefined}
-            title="B1 潮玩会所（电竞/乒乓/台球/健身 · 可拖入空闲员工或萌宠 · 快捷键 B）"
+            title={t('B1 潮玩会所（电竞/乒乓/台球/健身 · 可拖入空闲员工或萌宠 · 快捷键 B）', 'B1 Recreation Club (Esports/Ping-Pong/Billiards/Gym · Key B)')}
             className={`cozy-btn ${activeFloor === -1 ? 'primary' : ''}`}
             style={{ padding: '5px 8px', justifyContent: 'center' }}
             onClick={() => issueCameraCommand('floor', -1)}
@@ -559,7 +598,7 @@ export const App: React.FC = () => {
             type="button"
             data-drop-floor="dorm"
             data-drop-hover={grabbingActor?.hoverDropFloor === 'dorm' ? 'true' : undefined}
-            title="B2 星梦宿舍（午睡床铺/试衣镜/纪念柜 · 可拖入空闲员工或萌宠 · 快捷键 D）"
+            title={t('B2 星梦宿舍（午睡床铺/试衣镜/纪念柜 · 可拖入空闲员工或萌宠 · 快捷键 D）', 'B2 Starlight Dorm (Beds/Wardrobe/Souvenirs · Key D)')}
             className={`cozy-btn ${activeFloor === -2 ? 'primary' : ''}`}
             style={{ padding: '5px 8px', justifyContent: 'center' }}
             onClick={() => issueCameraCommand('floor', -2)}
@@ -568,7 +607,7 @@ export const App: React.FC = () => {
           </button>
           <button
             type="button"
-            title="一键呼叫全部空闲员工来 B1 潮玩会所团建！"
+            title={t('一键呼叫全部空闲员工来 B1 潮玩会所团建！', 'Call all idle staff to B1 Recreation Club!')}
             className={`cozy-btn ${clubAttendance === 'club' && activeFloor === -1 ? 'coral' : ''}`}
             style={{ padding: '5px 8px', justifyContent: 'center' }}
             onClick={callAllToClub}
@@ -603,19 +642,19 @@ export const App: React.FC = () => {
       </div>
 
       {loungeTarget && !selected && (
-        <div className="lounge-action-bar" role="toolbar" aria-label="休息区互动">
+        <div className="lounge-action-bar" role="toolbar" aria-label={t('休息区互动', 'Lounge interactions')}>
           <span className="lounge-target-pill">
             {(snapshot.settings.sceneMode ?? 'isometric') === 'dollhouse' && activeFloor === -1
-              ? '🎮 潮玩对局：'
+              ? t('🎮 潮玩对局：', '🎮 Club Match: ')
               : (snapshot.settings.sceneMode ?? 'isometric') === 'dollhouse' && activeFloor === 4
-                ? '☁️ 天台休闲：'
+                ? t('☁️ 天台休闲：', '☁️ Roof Chill: ')
                 : (snapshot.settings.sceneMode ?? 'isometric') === 'dollhouse' && activeFloor === -2
                   ? loungeTarget.isSleepingInDorm
-                    ? '🛏️ 躲进被窝：'
-                    : '🛏️ 宿舍休憩：'
+                    ? t('🛏️ 躲进被窝：', '🛏️ Sleeping: ')
+                    : t('🛏️ 宿舍休憩：', '🛏️ Dorm Rest: ')
                   : loungeTarget.phase === 'slacking'
-                    ? '🐟 抓到摸鱼：'
-                    : '🧋 休息待命：'}
+                    ? t('🐟 抓到摸鱼：', '🐟 Slacking: ')
+                    : t('🧋 休息待命：', '🧋 Standby: ')}
             <strong>{loungeTarget.name}</strong>
           </span>
           {(snapshot.settings.sceneMode ?? 'isometric') === 'dollhouse' && activeFloor === -1 ? (
@@ -625,14 +664,14 @@ export const App: React.FC = () => {
                 className="cozy-btn coral"
                 onClick={() => triggerClubAction('cheer', loungeTarget.key)}
               >
-                🔥 为 {loungeTarget.name} 加油 (+2分)
+                🔥 {t(`为 ${loungeTarget.name} 加油 (+2分)`, `Cheer ${loungeTarget.name} (+2)`)}
               </button>
               <button
                 type="button"
                 className="cozy-btn"
                 onClick={() => triggerClubAction('rematch')}
               >
-                🎲 换对手开新局
+                🎲 {t('换对手开新局', 'Rematch')}
               </button>
             </>
           ) : (snapshot.settings.sceneMode ?? 'isometric') === 'dollhouse' &&
@@ -644,14 +683,14 @@ export const App: React.FC = () => {
                 className="cozy-btn coral"
                 onClick={() => triggerClubAction('dorm_coax', loungeTarget.key)}
               >
-                💗 轻拍哄睡
+                💗 {t('轻拍哄睡', 'Tuck In')}
               </button>
               <button
                 type="button"
                 className="cozy-btn"
                 onClick={() => triggerClubAction('dorm_snooze', loungeTarget.key)}
               >
-                🌙 再睡五分钟
+                🌙 {t('再睡五分钟', '5 More Mins')}
               </button>
               <button
                 type="button"
@@ -661,7 +700,7 @@ export const App: React.FC = () => {
                   setLoungeTarget(null);
                 }}
               >
-                ⏰ 敲床叫醒
+                ⏰ {t('敲床叫醒', 'Wake Up')}
               </button>
               <button
                 type="button"
@@ -672,11 +711,11 @@ export const App: React.FC = () => {
                 }}
               >
                 {loungeTarget.supervisorPreviewName
-                  ? `💘 派${loungeTarget.supervisorPreviewName}叫起床`
-                  : '⚡ 督促起床'}
+                  ? t(`💘 派${loungeTarget.supervisorPreviewName}叫起床`, `💘 Send ${loungeTarget.supervisorPreviewName}`)
+                  : t('⚡ 督促起床', '⚡ Wake Call')}
               </button>
               <button type="button" className="cozy-btn" onClick={() => setActiveModal('customize')}>
-                👗 衣橱
+                👗 {t('衣橱', 'Wardrobe')}
               </button>
             </>
           ) : (snapshot.settings.sceneMode ?? 'isometric') === 'dollhouse' &&
@@ -687,11 +726,18 @@ export const App: React.FC = () => {
                 className="cozy-btn coral"
                 onClick={() => triggerClubAction('dorm_coax', loungeTarget.key)}
               >
-                💗 摸头夸夸
+                💗 {t('摸头夸夸', 'Head Pat')}
+              </button>
+              <button
+                type="button"
+                className="cozy-btn"
+                onClick={() => triggerLoungeAction('pair_chat', loungeTarget.key)}
+              >
+                💬 {t('闲聊', 'Chat')}
               </button>
               {activeFloor === -2 && (
                 <button type="button" className="cozy-btn" onClick={() => setActiveModal('customize')}>
-                  👗 打开衣橱
+                  👗 {t('打开衣橱', 'Wardrobe')}
                 </button>
               )}
               <button
@@ -702,7 +748,7 @@ export const App: React.FC = () => {
                   setLoungeTarget(null);
                 }}
               >
-                🏛️ 送回主楼
+                🏛️ {t('送回主楼', 'Back to Main')}
               </button>
             </>
           ) : (
@@ -712,7 +758,7 @@ export const App: React.FC = () => {
                 className="cozy-btn"
                 onClick={() => triggerLoungeAction('bonk', loungeTarget.key)}
               >
-                🪵 敲打
+                🪵 {t('敲打', 'Bonk')}
               </button>
               <button
                 type="button"
@@ -721,23 +767,42 @@ export const App: React.FC = () => {
               >
                 {loungeTarget.supervisorPreviewName
                   ? loungeTarget.heartTip
-                    ? `💗 派${loungeTarget.supervisorPreviewName}反鞭策`
-                    : `💘 派${loungeTarget.supervisorPreviewName}鞭策`
-                  : '⚡ 督工鞭策'}
+                    ? t(`💗 派${loungeTarget.supervisorPreviewName}反鞭策`, `💗 ${loungeTarget.supervisorPreviewName} Reverse`)
+                    : t(`💘 派${loungeTarget.supervisorPreviewName}鞭策`, `💘 Send ${loungeTarget.supervisorPreviewName}`)
+                  : t('⚡ 督工鞭策', '⚡ Supervise')}
               </button>
               <button
                 type="button"
                 className="cozy-btn"
                 onClick={() => triggerLoungeAction('noodle_dance', loungeTarget.key)}
               >
-                🍜 泡面舞
+                🍜 {t('泡面舞', 'Noodle Dance')}
               </button>
+              {(() => {
+                const sig = getSignatureActionsForCharacter(loungeTarget.crosspetId)[0];
+                return (
+                  <button
+                    type="button"
+                    className="cozy-btn"
+                    onClick={() => triggerLoungeAction('signature', loungeTarget.key)}
+                  >
+                    {sig ? `${sig.icon} ${isEn ? sig.enLabel : sig.label}` : t('✨ 招牌动作', '✨ Signature')}
+                  </button>
+                );
+              })()}
               <button
                 type="button"
                 className="cozy-btn"
                 onClick={() => triggerLoungeAction('coax', loungeTarget.key)}
               >
-                🫧 摸头安抚
+                🫧 {t('摸头安抚', 'Head Pat')}
+              </button>
+              <button
+                type="button"
+                className="cozy-btn"
+                onClick={() => triggerLoungeAction('pair_chat', loungeTarget.key)}
+              >
+                💬 {t('闲聊', 'Chat')}
               </button>
             </>
           )}
@@ -750,12 +815,12 @@ export const App: React.FC = () => {
               setSelected({ rosterId: rid, agentId: null });
             }}
           >
-            📋 档案与换装
+            📋 {t('档案与换装', 'Profile & Skin')}
           </button>
           <button
             type="button"
             className="cozy-btn"
-            aria-label="收起休息区互动条"
+            aria-label={t('收起休息区互动条', 'Close lounge bar')}
             onClick={() => setLoungeTarget(null)}
           >
             ✕
@@ -768,7 +833,7 @@ export const App: React.FC = () => {
         const treatMeta = petDef ? getPetTreatMeta(petDef) : null;
         const hasLive = snapshot.metrics.activeAgentsCount > 0;
         return (
-          <div className="lounge-action-bar" role="toolbar" aria-label="萌宠互动">
+          <div className="lounge-action-bar" role="toolbar" aria-label={t('萌宠互动', 'Pet interactions')}>
             <span className="lounge-target-pill">
               🐾 <strong>{petTarget.name}</strong>
               <span style={{ opacity: 0.72, marginLeft: 5 }}>· {petTarget.areaLabel}</span>
@@ -788,7 +853,7 @@ export const App: React.FC = () => {
                 className="cozy-btn primary"
                 onClick={() => triggerPetAction('accompany_live', petTarget.petId)}
               >
-                💼 派去陪班
+                💼 {t('派去陪班', 'Accompany Worker')}
               </button>
             )}
             {petTarget.isMoved && (
@@ -797,7 +862,7 @@ export const App: React.FC = () => {
                 className="cozy-btn"
                 onClick={() => triggerPetAction('reset_one', petTarget.petId)}
               >
-                🏡 送回原位
+                🏡 {t('送回原位', 'Return Home')}
               </button>
             )}
             {movedPetsCount > 0 && (
@@ -806,13 +871,13 @@ export const App: React.FC = () => {
                 className="cozy-btn"
                 onClick={() => triggerPetAction('reset_all')}
               >
-                🧹 全部归位 ({movedPetsCount})
+                🧹 {t(`全部归位 (${movedPetsCount})`, `Reset All (${movedPetsCount})`)}
               </button>
             )}
             <button
               type="button"
               className="cozy-btn"
-              aria-label="收起萌宠互动条"
+              aria-label={t('收起萌宠互动条', 'Close pet bar')}
               onClick={() => setPetTarget(null)}
             >
               ✕
@@ -826,30 +891,31 @@ export const App: React.FC = () => {
         !petTarget &&
         (snapshot.settings.sceneMode ?? 'isometric') === 'dollhouse' &&
         activeFloor === -1 && (
-          <div className="lounge-action-bar" role="toolbar" aria-label="B1 潮玩会所互动">
+          <div className="lounge-action-bar" role="toolbar" aria-label={t('B1 潮玩会所互动', 'B1 Club controls')}>
             <span className="lounge-target-pill">
-              🎮 <strong>B1 潮玩会所</strong>（纯本地娱乐 · 0 Token）
+              🎮 <strong>{t('B1 潮玩会所', 'B1 Club')}</strong>
+              {t('（纯本地娱乐 · 0 Token）', ' (Local Fun · 0 Token)')}
             </span>
             <button
               type="button"
               className={`cozy-btn ${clubAttendance === 'club' ? 'primary' : 'coral'}`}
               onClick={() => triggerClubAction('call_all')}
             >
-              🎉 全员来B1玩
+              🎉 {t('全员来B1玩', 'All to B1')}
             </button>
             <button
               type="button"
               className="cozy-btn coral"
               onClick={() => triggerClubAction('cheer')}
             >
-              📣 随机加油必杀
+              📣 {t('随机加油必杀', 'Cheer Boost')}
             </button>
             <button
               type="button"
               className="cozy-btn"
               onClick={() => triggerClubAction('rematch')}
             >
-              🎲 换对手开新局
+              🎲 {t('换对手开新局', 'Rematch')}
             </button>
             {clubAttendance !== 'empty_club' && (
               <button
@@ -857,7 +923,7 @@ export const App: React.FC = () => {
                 className="cozy-btn"
                 onClick={() => triggerClubAction('send_home')}
               >
-                🧹 清空回主楼
+                🧹 {t('清空回主楼', 'Clear to Main')}
               </button>
             )}
             {clubAttendance !== 'auto' && (
@@ -866,7 +932,7 @@ export const App: React.FC = () => {
                 className="cozy-btn"
                 onClick={() => triggerClubAction('auto_flow')}
               >
-                🔄 自由活动
+                🔄 {t('自由活动', 'Auto Flow')}
               </button>
             )}
             {snapshot.metrics.activeAgentsCount > 0 && (
@@ -875,7 +941,7 @@ export const App: React.FC = () => {
                 className="cozy-btn primary"
                 onClick={() => issueCameraCommand('floor', 0)}
               >
-                🟢 楼上 {snapshot.metrics.activeAgentsCount} 人真实工作中 · 查看
+                🟢 {t(`楼上 ${snapshot.metrics.activeAgentsCount} 人真实工作中 · 查看`, `${snapshot.metrics.activeAgentsCount} Live Upstairs · View`)}
               </button>
             )}
             <button
@@ -883,7 +949,7 @@ export const App: React.FC = () => {
               className="cozy-btn"
               onClick={() => issueCameraCommand('floor', 0)}
             >
-              🏛️ 回主楼
+              🏛️ {t('回主楼', 'Main Building')}
             </button>
           </div>
         )}
@@ -893,20 +959,21 @@ export const App: React.FC = () => {
         !petTarget &&
         (snapshot.settings.sceneMode ?? 'isometric') === 'dollhouse' &&
         activeFloor === 4 && (
-          <div className="lounge-action-bar" role="toolbar" aria-label="星愿天台花园互动">
+          <div className="lounge-action-bar" role="toolbar" aria-label={t('星愿天台花园互动', '4F Roof Garden controls')}>
             <span className="lounge-target-pill">
-              ☁️ <strong>星愿天台花园</strong>（纯本地休闲 · 0 Token）
+              ☁️ <strong>{t('星愿天台花园', '4F Roof Garden')}</strong>
+              {t('（纯本地休闲 · 0 Token）', ' (Local Chill · 0 Token)')}
             </span>
             <button
               type="button"
               className={`cozy-btn ${clubAttendance === 'roof' ? 'primary' : 'coral'}`}
               onClick={() => triggerClubAction('call_roof')}
             >
-              ☀️ 屋顶派对（全员集合）
+              ☀️ {t('屋顶派对（全员集合）', 'Roof Party (All Idle)')}
             </button>
             {clubAttendance !== 'auto' && (
               <button type="button" className="cozy-btn" onClick={() => triggerClubAction('auto_flow')}>
-                🔄 自由活动
+                🔄 {t('自由活动', 'Auto Flow')}
               </button>
             )}
             {snapshot.metrics.activeAgentsCount > 0 && (
@@ -915,11 +982,11 @@ export const App: React.FC = () => {
                 className="cozy-btn primary"
                 onClick={() => issueCameraCommand('floor', 0)}
               >
-                🟢 主楼 {snapshot.metrics.activeAgentsCount} 人真实工作中 · 查看
+                🟢 {t(`主楼 ${snapshot.metrics.activeAgentsCount} 人真实工作中 · 查看`, `${snapshot.metrics.activeAgentsCount} Live in Main · View`)}
               </button>
             )}
             <button type="button" className="cozy-btn" onClick={() => issueCameraCommand('floor', 0)}>
-              🏛️ 回主楼
+              🏛️ {t('回主楼', 'Main Building')}
             </button>
           </div>
         )}
@@ -929,26 +996,27 @@ export const App: React.FC = () => {
         !petTarget &&
         (snapshot.settings.sceneMode ?? 'isometric') === 'dollhouse' &&
         activeFloor === -2 && (
-          <div className="lounge-action-bar" role="toolbar" aria-label="B2 星梦宿舍互动">
+          <div className="lounge-action-bar" role="toolbar" aria-label={t('B2 星梦宿舍互动', 'B2 Starlight Dorm controls')}>
             <span className="lounge-target-pill">
-              🛏️ <strong>B2 星梦宿舍</strong>（纯本地休憩 · 0 Token）
+              🛏️ <strong>{t('B2 星梦宿舍', 'B2 Starlight Dorm')}</strong>
+              {t('（纯本地休憩 · 0 Token）', ' (Local Rest · 0 Token)')}
             </span>
             <button
               type="button"
               className={`cozy-btn ${clubAttendance === 'dorm' ? 'primary' : 'coral'}`}
               onClick={() => triggerClubAction('call_dorm')}
             >
-              💤 集体午休（全员来睡）
+              💤 {t('集体午休（全员来睡）', 'Group Nap (All Idle)')}
             </button>
             <button type="button" className="cozy-btn" onClick={() => setActiveModal('customize')}>
-              👗 试衣镜衣橱
+              👗 {t('试衣镜衣橱', 'Wardrobe')}
             </button>
             <button type="button" className="cozy-btn" onClick={() => setActiveModal('souvenirs')}>
-              📖 浮岛纪念册 ({souvenirs.length}/{SOUVENIR_DEFS.length})
+              📖 {t('浮岛纪念册', 'Souvenirs')} ({souvenirs.length}/{SOUVENIR_DEFS.length})
             </button>
             {clubAttendance !== 'auto' && (
               <button type="button" className="cozy-btn" onClick={() => triggerClubAction('auto_flow')}>
-                🔄 自由活动
+                🔄 {t('自由活动', 'Auto Flow')}
               </button>
             )}
             {snapshot.metrics.activeAgentsCount > 0 && (
@@ -957,11 +1025,11 @@ export const App: React.FC = () => {
                 className="cozy-btn primary"
                 onClick={() => issueCameraCommand('floor', 0)}
               >
-                🟢 主楼 {snapshot.metrics.activeAgentsCount} 人真实工作中 · 查看
+                🟢 {t(`主楼 ${snapshot.metrics.activeAgentsCount} 人真实工作中 · 查看`, `${snapshot.metrics.activeAgentsCount} Live in Main · View`)}
               </button>
             )}
             <button type="button" className="cozy-btn" onClick={() => issueCameraCommand('floor', 0)}>
-              🏛️ 回主楼
+              🏛️ {t('回主楼', 'Main Building')}
             </button>
           </div>
         )}
@@ -973,12 +1041,14 @@ export const App: React.FC = () => {
         activeFloor >= 0 &&
         activeFloor <= 3 &&
         clubAttendance !== 'auto' && (
-          <div className="lounge-action-bar" role="toolbar" aria-label="集结状态提示">
+          <div className="lounge-action-bar" role="toolbar" aria-label={t('集结状态提示', 'Gather mode status')}>
             <span className="lounge-target-pill">
-              {clubAttendance === 'main' ? '🏛️ 全员主楼待命中' : '✨ 当前已手动召集到其他楼层'}
+              {clubAttendance === 'main'
+                ? t('🏛️ 全员主楼待命中', '🏛️ All idle staff in Main')
+                : t('✨ 当前已手动召集到其他楼层', '✨ Idle staff gathered on another floor')}
             </span>
             <button type="button" className="cozy-btn" onClick={() => triggerClubAction('auto_flow')}>
-              🔄 恢复自由活动
+              🔄 {t('恢复自由活动', 'Resume Auto Flow')}
             </button>
           </div>
         )}
@@ -1113,5 +1183,6 @@ export const App: React.FC = () => {
         </div>
       )}
     </main>
+    </StudioLangProvider>
   );
 };

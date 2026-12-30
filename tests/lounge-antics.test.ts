@@ -1,8 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import type { CrossPetCharacterId } from '@studio/shared';
-import { resolveSafePoseForCharacter, type CrossPetPose } from '../packages/web/src/studio/crosspet-sprites.js';
+import { VALID_CROSSPET_IDS, type CrossPetCharacterId } from '@studio/shared';
+import {
+  CROSSPET_CATALOG,
+  resolveSafePoseForCharacter,
+  type CrossPetPose,
+} from '../packages/web/src/studio/crosspet-sprites.js';
 import {
   clearAnticOnLiveBind,
   computeLoungeAchievements,
@@ -30,6 +34,9 @@ describe('Lounge slacking, catching & whip supervision antics', () => {
     expect(dsSlack.phase).toBe('slacking');
     expect(dsSlack.slackingKind).toBe('nap');
     expect(dsSlack.noodleVariant).toBe('seafood');
+
+    const hySlack = pickRandomSlacking(1000, 'hunyuan', () => 0);
+    expect(hySlack.noodleVariant).toBe('tomato');
   });
 
   it('pairs ideal whip supervisors including reverse DeepSeek-whips-GPT Easter egg', () => {
@@ -136,21 +143,29 @@ describe('Lounge slacking, catching & whip supervision antics', () => {
     expect(createIdleAntic().phase).toBe('none');
   });
 
-  it('maps every required lounge pose to an existing CrossPet sprite file on disk across base characters', () => {
+  it('maps every required lounge & work pose to an existing CrossPet sprite file on disk across all 27 playable outfits and plugin packaging', () => {
     const root = path.resolve(process.cwd(), 'packages', 'web', 'public', 'sprites', 'crosspet');
-    const baseChars: CrossPetCharacterId[] = [
-      'gemini',
-      'gpt',
-      'claude',
-      'grok',
-      'qwen',
-      'deepseek',
-      'kimi',
-      'glm',
-      'doubao',
-      'minimax',
-    ];
+    const allChars = Array.from(VALID_CROSSPET_IDS);
+    expect(allChars.length).toBe(27);
+    expect(new Set(CROSSPET_CATALOG.map((c) => c.id))).toEqual(new Set(allChars));
+
+    const pkgScript = fs.readFileSync(
+      path.resolve(process.cwd(), 'scripts', 'package-plugin.mjs'),
+      'utf8',
+    );
+    for (const ch of allChars) {
+      expect(pkgScript, `scripts/package-plugin.mjs missing ${ch}`).toContain(`'${ch}'`);
+    }
+
     const poses: CrossPetPose[] = [
+      'idle',
+      'writing',
+      'reading',
+      'searching',
+      'thinking',
+      'asking',
+      'happy',
+      'bye',
       'sleeping',
       'yawn',
       'drink',
@@ -171,9 +186,10 @@ describe('Lounge slacking, catching & whip supervision antics', () => {
       'pat',
       'coaxed',
       'forgiven',
+      'float',
     ];
 
-    for (const ch of baseChars) {
+    for (const ch of allChars) {
       for (const pose of poses) {
         const safe = resolveSafePoseForCharacter(ch, pose);
         const filePath = path.join(root, ch, `${safe}.webp`);

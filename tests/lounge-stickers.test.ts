@@ -64,6 +64,9 @@ describe('Local lounge sticker matcher & HTTP endpoints', () => {
     expect(matchLoungeSticker({ action: 'bonk', target: 'gpt' }, stickerDir)?.name).toBe('敲打GPT.gif');
     expect(matchLoungeSticker({ action: 'bonk', target: 'deepseek' }, stickerDir)?.name).toBe('敲打大肥鱼.webp');
 
+    fs.writeFileSync(path.join(stickerDir, '敲打混元.gif'), Buffer.from('GIF89a'));
+    expect(matchLoungeSticker({ action: 'bonk', target: 'hunyuan' }, stickerDir)?.name).toBe('敲打混元.gif');
+
     expect(
       matchLoungeSticker({ action: 'whip', supervisor: 'gpt', target: 'deepseek' }, stickerDir)?.name,
     ).toBe('gpt鞭策大肥鱼.gif');

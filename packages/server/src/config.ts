@@ -124,6 +124,7 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     staleActiveWindowMs: overrides.staleActiveWindowMs ?? (typeof studioJson.staleActiveWindowMs === 'number' ? studioJson.staleActiveWindowMs : 20000),
     historyLimit: overrides.historyLimit ?? (typeof studioJson.historyLimit === 'number' ? studioJson.historyLimit : 400),
     uiDefaults: {
+      language: uiDefaultsRaw.language === 'en' ? 'en' : 'zh',
       avatarStyle: uiDefaultsRaw.avatarStyle ?? 'crosspet',
       backdropStyle: uiDefaultsRaw.backdropStyle,
       sceneMode: uiDefaultsRaw.sceneMode,

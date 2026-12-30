@@ -4,10 +4,12 @@ import type {
   DayNightMode,
   OfficeTheme,
   SceneMode,
+  StudioLanguage,
   StudioSettings,
   StudioSnapshot,
   WeatherMode,
 } from '@studio/shared';
+import { useStudioLang } from '../studio/i18n.js';
 
 interface TopHudProps {
   snapshot: StudioSnapshot;
@@ -43,10 +45,17 @@ export const TopHud: React.FC<TopHudProps> = ({
   onOpenAttention,
   onFocusLive,
 }) => {
+  const { lang, isEn, t } = useStudioLang();
   const { settings, metrics, projects, activeProjectId, isDemo } = snapshot;
   const visibleProjects = projects.filter((p) => !p.archived);
   const [menuOpen, setMenuOpen] = useState(false);
   const popoverRef = useRef<HTMLDivElement | null>(null);
+
+  const weatherShort = isEn
+    ? ({ clear: 'Clear', sakura: 'Sakura', rain: 'Rain', snow: 'Snow' } as Record<WeatherMode, string>)[
+        settings.weather
+      ]
+    : WEATHER_CHIP[settings.weather].split(' ')[1];
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -74,21 +83,21 @@ export const TopHud: React.FC<TopHudProps> = ({
       <div className="hud-pill-group">
         <div className="brand-badge">
           <span className="brand-logo">{activeScene === 'dollhouse' ? '✨' : '🏡'}</span>
-          <span>AI Agent Studio · 反重力版</span>
+          <span>{t('AI Agent Studio · 反重力版', 'AI Agent Studio · Antigravity')}</span>
         </div>
 
         <span className={`status-badge ${connected ? 'sage' : 'coral'}`}>
           <span className={`status-dot ${connected ? 'live' : 'offline'}`} />
-          {connected ? '实时同步' : '重连中'}
+          {connected ? t('实时同步', 'Live Sync') : t('重连中', 'Reconnecting')}
         </span>
 
         <select
           className="cozy-select"
-          aria-label="切换项目"
+          aria-label={t('切换项目', 'Switch project')}
           value={activeProjectId ?? ''}
           onChange={(e) => onSwitchProject(e.target.value || null)}
         >
-          <option value="">全部项目</option>
+          <option value="">{t('全部项目', 'All Projects')}</option>
           {visibleProjects.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name}
@@ -102,13 +111,13 @@ export const TopHud: React.FC<TopHudProps> = ({
             className="status-badge sage"
             style={{ cursor: 'pointer', border: 'none' }}
             onClick={onFocusLive}
-            title="点击居中定位活跃员工（快捷键 F）"
+            title={t('点击居中定位活跃员工（快捷键 F）', 'Click to focus active agent (Shortcut: F)')}
           >
-            ⚡ 活跃员工 {metrics.activeAgentsCount}
+            ⚡ {t('活跃员工', 'Active')} {metrics.activeAgentsCount}
           </button>
         ) : (
           <span className="status-badge sage">
-            活跃员工 {metrics.activeAgentsCount}
+            {t('活跃员工', 'Active')} {metrics.activeAgentsCount}
           </span>
         )}
         {metrics.attentionRequiredCount > 0 && (
@@ -117,9 +126,9 @@ export const TopHud: React.FC<TopHudProps> = ({
             className="status-badge amber"
             style={{ cursor: 'pointer', border: 'none' }}
             onClick={onOpenAttention}
-            title="点击查看待授权提醒或异常日志"
+            title={t('点击查看待授权提醒或异常日志', 'View pending approvals or error alerts')}
           >
-            ⚠ 待处理 {metrics.attentionRequiredCount}
+            ⚠ {t('待处理', 'Attention')} {metrics.attentionRequiredCount}
           </button>
         )}
       </div>
@@ -129,47 +138,74 @@ export const TopHud: React.FC<TopHudProps> = ({
           type="button"
           className={`cozy-btn ${!isDemo ? 'primary' : ''}`}
           onClick={() => onToggleMode('live')}
-          title="仅显示真实 Antigravity 会话与 Hook 数据"
+          title={t('仅显示真实 Antigravity 会话与 Hook 数据', 'Show real Antigravity sessions and hook events only')}
         >
-          实况
+          {t('实况', 'Live')}
         </button>
         <button
           type="button"
           className={`cozy-btn ${isDemo ? 'coral' : ''}`}
           onClick={() => onToggleMode('demo')}
-          title="使用完全隔离的本地模拟剧本预览工作室动画"
+          title={t('使用完全隔离的本地模拟剧本预览工作室动画', 'Preview studio animations in an isolated local sandbox')}
         >
-          演示
+          {t('演示', 'Demo')}
+        </button>
+
+        <button
+          type="button"
+          className="cozy-btn"
+          aria-label={t('切换到英文界面', 'Switch to Chinese')}
+          onClick={() => onUpdateSettings({ language: isEn ? 'zh' : 'en' })}
+          title={t('切换语言（中文 / English）', 'Switch Language (中文 / English)')}
+        >
+          🌐 {isEn ? '中文' : 'EN'}
         </button>
 
         <button
           type="button"
           className={`cozy-btn ${menuOpen ? 'active' : ''}`}
           onClick={() => setMenuOpen((o) => !o)}
-          title="切换工作室场景、昼夜、天气与性能偏好"
+          title={t('切换工作室场景、昼夜、天气与性能偏好', 'Scene, lighting, weather & performance settings')}
         >
           <span>{TIME_ICON[settings.dayNightMode]}</span>
-          <span>{WEATHER_CHIP[settings.weather].split(' ')[1]}</span>
+          <span>{weatherShort}</span>
           <span style={{ opacity: 0.7 }}>· 🎛️</span>
         </button>
 
         <button
           type="button"
           className="cozy-btn"
-          aria-label={settings.muted ? '取消静音' : '静音'}
+          aria-label={settings.muted ? t('取消静音', 'Unmute') : t('静音', 'Mute')}
           onClick={() => onUpdateSettings({ muted: !settings.muted })}
-          title={settings.muted ? '点击开启音效' : '点击静音'}
+          title={settings.muted ? t('点击开启音效', 'Click to enable audio') : t('点击静音', 'Click to mute')}
         >
           {settings.muted ? '🔇' : '🔔'}
         </button>
 
         {menuOpen && (
-          <div className="top-settings-popover" role="dialog" aria-label="场景与环境设置">
-            <div className="popover-section-label">工作室场景</div>
+          <div className="top-settings-popover" role="dialog" aria-label={t('场景与环境设置', 'Scene & environment settings')}>
+            <div className="popover-section-label">{t('界面语言 / Language', 'Language / 语言')}</div>
             <div className="popover-chip-row">
               {([
-                ['dollhouse', '✨ 星愿浮岛'],
-                ['isometric', '🏡 2.5D 等距视角'],
+                ['zh', '🇨🇳 简体中文'],
+                ['en', '🌐 English'],
+              ] as Array<[StudioLanguage, string]>).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={`cozy-btn ${lang === id ? 'primary' : ''}`}
+                  onClick={() => onUpdateSettings({ language: id })}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div className="popover-section-label">{t('工作室场景', 'Studio Scene')}</div>
+            <div className="popover-chip-row">
+              {([
+                ['dollhouse', t('✨ 星愿浮岛', '✨ Starlight Dollhouse')],
+                ['isometric', t('🏡 2.5D 等距视角', '🏡 2.5D Isometric')],
               ] as Array<[SceneMode, string]>).map(([id, label]) => (
                 <button
                   key={id}
@@ -184,11 +220,11 @@ export const TopHud: React.FC<TopHudProps> = ({
 
             {activeScene === 'isometric' && (
               <>
-                <div className="popover-section-label">等距画风与主题</div>
+                <div className="popover-section-label">{t('等距画风与主题', 'Isometric Style & Theme')}</div>
                 <div className="popover-chip-row">
                   {([
-                    ['illustrated', '✨ 手绘 2.7K'],
-                    ['procedural', '🪵 经典矢量'],
+                    ['illustrated', t('✨ 手绘 2.7K', '✨ Illustrated 2.7K')],
+                    ['procedural', t('🪵 经典矢量', '🪵 Classic Vector')],
                   ] as Array<[BackdropStyle, string]>).map(([id, label]) => (
                     <button
                       key={id}
@@ -202,9 +238,9 @@ export const TopHud: React.FC<TopHudProps> = ({
                 </div>
                 <div className="popover-chip-row">
                   {([
-                    ['warm_oak', '🪵 暖橡木'],
-                    ['mint_studio', '🌿 薄荷森'],
-                    ['sunset_loft', '🌇 落日阁'],
+                    ['warm_oak', t('🪵 暖橡木', '🪵 Warm Oak')],
+                    ['mint_studio', t('🌿 薄荷森', '🌿 Mint Studio')],
+                    ['sunset_loft', t('🌇 落日阁', '🌇 Sunset Loft')],
                   ] as Array<[OfficeTheme, string]>).map(([id, label]) => (
                     <button
                       key={id}
@@ -219,14 +255,14 @@ export const TopHud: React.FC<TopHudProps> = ({
               </>
             )}
 
-            <div className="popover-section-label">昼夜光照</div>
+            <div className="popover-section-label">{t('昼夜光照', 'Day / Night Lighting')}</div>
             <div className="popover-chip-row">
               {([
-                ['auto', '自动'],
-                ['morning', '清晨'],
-                ['day', '白昼'],
-                ['sunset', '傍晚'],
-                ['night', '夜晚'],
+                ['auto', t('自动', 'Auto')],
+                ['morning', t('清晨', 'Morning')],
+                ['day', t('白昼', 'Day')],
+                ['sunset', t('傍晚', 'Sunset')],
+                ['night', t('夜晚', 'Night')],
               ] as Array<[DayNightMode, string]>).map(([id, label]) => (
                 <button
                   key={id}
@@ -239,13 +275,13 @@ export const TopHud: React.FC<TopHudProps> = ({
               ))}
             </div>
 
-            <div className="popover-section-label">窗外天气</div>
+            <div className="popover-section-label">{t('窗外天气', 'Weather')}</div>
             <div className="popover-chip-row">
               {([
-                ['clear', '☀️ 晴朗'],
-                ['rain', '🌧️ 细雨'],
-                ['snow', '❄️ 初雪'],
-                ['sakura', '🌸 樱吹雪'],
+                ['clear', t('☀️ 晴朗', '☀️ Clear')],
+                ['rain', t('🌧️ 细雨', '🌧️ Rain')],
+                ['snow', t('❄️ 初雪', '❄️ Snow')],
+                ['sakura', t('🌸 樱吹雪', '🌸 Sakura')],
               ] as Array<[WeatherMode, string]>).map(([id, label]) => (
                 <button
                   key={id}
@@ -265,7 +301,7 @@ export const TopHud: React.FC<TopHudProps> = ({
                   checked={settings.lowPerformanceMode}
                   onChange={(e) => onUpdateSettings({ lowPerformanceMode: e.target.checked })}
                 />
-                省电 (24FPS)
+                {t('省电 (24FPS)', 'Eco (24FPS)')}
               </label>
               <label>
                 <input
@@ -273,7 +309,7 @@ export const TopHud: React.FC<TopHudProps> = ({
                   checked={settings.reducedMotion}
                   onChange={(e) => onUpdateSettings({ reducedMotion: e.target.checked })}
                 />
-                减少动效
+                {t('减少动效', 'Reduced Motion')}
               </label>
               <label>
                 <input
@@ -281,7 +317,7 @@ export const TopHud: React.FC<TopHudProps> = ({
                   checked={!settings.muted}
                   onChange={(e) => onUpdateSettings({ muted: !e.target.checked })}
                 />
-                音效
+                {t('音效', 'Audio')}
               </label>
             </div>
           </div>
@@ -291,14 +327,19 @@ export const TopHud: React.FC<TopHudProps> = ({
       {isDemo && (
         <div style={{ flexBasis: '100%', display: 'flex', justifyContent: 'center', pointerEvents: 'none' }}>
           <div className="demo-banner" role="status">
-            <span>🎭 演示模式 (DEMO DATA) — 角色行为仅用于预览，与真实 Antigravity 数据完全隔离</span>
+            <span>
+              {t(
+                '🎭 演示模式 (DEMO DATA) — 角色行为仅用于预览，与真实 Antigravity 数据完全隔离',
+                '🎭 Demo Mode — Simulated preview completely isolated from live Antigravity data',
+              )}
+            </span>
             <button
               type="button"
               className="cozy-btn"
               style={{ padding: '2px 10px', fontSize: 11 }}
               onClick={() => onToggleMode('live')}
             >
-              退出演示
+              {t('退出演示', 'Exit Demo')}
             </button>
           </div>
         </div>

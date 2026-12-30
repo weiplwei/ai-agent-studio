@@ -279,6 +279,9 @@ export async function startStudioHttpWsServer(opts: {
   port: number;
   webDistDir: string;
   hostBound?: boolean;
+  version?: string;
+  shutdownSecret?: string;
+  onShutdownRequest?: (reason: string) => void;
   preferSingleFileHtml?: boolean;
   sidecarToken?: string;
   engine: StudioEngine;
@@ -331,11 +334,47 @@ export async function startStudioHttpWsServer(opts: {
       if ((pathname === '/api/health' || pathname === '/healthz') && method === 'GET') {
         sendJson(res, 200, {
           ok: true,
+          version: opts.version ?? '1.1.0',
+          pid: process.pid,
           mode: engine.getMode(),
           hostBound: Boolean(opts.hostBound),
+          webDistDir,
           uptimeSec: Math.round(process.uptime()),
           capabilities: engine.getCapabilities(),
         });
+        return;
+      }
+
+      if (pathname === '/api/lifecycle/shutdown' && method === 'POST') {
+        const originStr = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+        if (originStr) {
+          sendJson(res, 403, { ok: false, error: 'Cross-origin lifecycle shutdown forbidden' });
+          return;
+        }
+        if (!opts.hostBound || !opts.shutdownSecret || !opts.onShutdownRequest) {
+          sendJson(res, 403, { ok: false, error: 'Lifecycle handoff disabled for standalone server' });
+          return;
+        }
+        const providedSecret =
+          typeof req.headers['x-studio-shutdown-secret'] === 'string'
+            ? req.headers['x-studio-shutdown-secret'].trim()
+            : '';
+        if (!providedSecret || !safeTokenEquals(providedSecret, opts.shutdownSecret)) {
+          sendJson(res, 403, { ok: false, error: 'Invalid shutdown secret' });
+          return;
+        }
+        let reason = 'handoff_requested';
+        try {
+          const body = (await readJsonBody(req)) as { reason?: unknown };
+          if (typeof body?.reason === 'string' && body.reason.trim()) {
+            reason = body.reason.trim().slice(0, 80);
+          }
+        } catch {
+          // optional body
+        }
+        sendJson(res, 200, { ok: true, shuttingDown: true, reason });
+        const cb = opts.onShutdownRequest;
+        setTimeout(() => cb(reason), 25);
         return;
       }
 
@@ -835,6 +874,8 @@ export async function startStudioHttpWsServer(opts: {
             };
             if (safePath.startsWith('sprites/') || safePath.startsWith('studio-bg/')) {
               headers['Cache-Control'] = 'public, max-age=86400';
+            } else if (ext === '.html') {
+              headers['Cache-Control'] = 'no-store';
             }
             res.writeHead(200, headers);
             const stream = fs.createReadStream(fileReal);

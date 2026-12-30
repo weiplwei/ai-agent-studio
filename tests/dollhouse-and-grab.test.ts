@@ -215,8 +215,13 @@ describe('Night atmosphere lighting, Starlight Dollhouse & grab/drop invariants'
   it('resolves lifted float pose safely across characters and snaps drops onto walkable tiles', () => {
     expect(resolveSafePoseForCharacter('gemini', 'float')).toBe('float');
     expect(resolveSafePoseForCharacter('gemini-magician', 'float')).toBe('float');
+    expect(resolveSafePoseForCharacter('gemini-antigravity', 'float')).toBe('float');
+    expect(resolveSafePoseForCharacter('gemini-navigator', 'float')).toBe('float');
+    expect(resolveSafePoseForCharacter('gemini-winter', 'float')).toBe('float');
     expect(resolveSafePoseForCharacter('claude', 'float')).toBe('surprised');
+    expect(resolveSafePoseForCharacter('claude-antlers', 'sorry')).toBe('sorry');
     expect(resolveSafePoseForCharacter('deepseek', 'float')).toBe('surprised');
+    expect(resolveSafePoseForCharacter('hunyuan', 'float')).toBe('surprised');
 
     const blocked = buildBlockedSet();
     const safeFromFurniture = findNearestWalkable(14, 24, blocked);

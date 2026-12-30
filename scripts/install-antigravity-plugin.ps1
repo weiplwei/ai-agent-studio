@@ -35,5 +35,23 @@ if ($LASTEXITCODE -ge 8) {
 }
 $global:LASTEXITCODE = 0
 
+# Gracefully ask any currently running host-bound Studio server on port 4318 to hand off cleanly
+try {
+  $userTag = ($env:USERNAME -replace '[^a-zA-Z0-9_-]', '_')
+  if (-not $userTag) { $userTag = 'default' }
+  $metaPath = Join-Path ([System.IO.Path]::GetTempPath()) "ai-agent-studio-runtime-$userTag-4318.json"
+  if (Test-Path $metaPath) {
+    $meta = Get-Content $metaPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($meta.hostBound -and $meta.shutdownSecret) {
+      Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:4318/api/lifecycle/shutdown" `
+        -Headers @{ 'X-Studio-Shutdown-Secret' = $meta.shutdownSecret } `
+        -ContentType 'application/json' -Body '{"reason":"plugin_reinstall"}' -TimeoutSec 2 -ErrorAction SilentlyContinue | Out-Null
+    }
+  }
+} catch {
+  # Ignore if no server is running
+}
+
 Write-Host "Installed self-contained Antigravity plugin to: $destPlugin" -ForegroundColor Green
 Write-Host "Includes: Native Sidecar (Aux Pane), MCP App (open_studio), Lifecycle Hooks, and full CrossPet sprites." -ForegroundColor Cyan
+Write-Host "Tip: Reopen Antigravity (or toggle the Sidecar pane) to load the freshly installed version." -ForegroundColor DarkGray

@@ -1,4 +1,5 @@
 import type { ChibiClubMotion } from './chibi-renderer.js';
+import { getClubRoomLabel, tx } from './i18n.js';
 
 export type ClubRoomId = 'b1-esports' | 'b1-pingpong' | 'b1-billiards' | 'b1-gym';
 
@@ -640,8 +641,9 @@ export function renderRecreationClubScene(
   ctx.save();
   for (const r of CLUB_ROOMS) {
     const rm = state.rooms[r.id];
+    const roomLabel = getClubRoomLabel(r.id, r.label);
     ctx.font = '800 12px "PingFang SC", "Microsoft YaHei UI", sans-serif';
-    const tw = ctx.measureText(r.label).width + 18;
+    const tw = ctx.measureText(roomLabel).width + 18;
     ctx.fillStyle = 'rgba(255, 250, 242, 0.96)';
     ctx.strokeStyle = r.accent;
     ctx.lineWidth = 1.6;
@@ -652,12 +654,12 @@ export function renderRecreationClubScene(
     ctx.fillStyle = '#4A3525';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(r.label, r.x + 14 + tw / 2, r.y + 22);
+    ctx.fillText(roomLabel, r.x + 14 + tw / 2, r.y + 22);
 
     // Scoreboard pill on top-right of each recreation room
     const scoreTxt =
       r.id === 'b1-gym'
-        ? `💪 ${rm.leftScore} 组  ·  ${rm.rightScore} 组`
+        ? tx(`💪 ${rm.leftScore} 组  ·  ${rm.rightScore} 组`, `💪 ${rm.leftScore} sets · ${rm.rightScore} sets`)
         : `${rm.leftScore} : ${rm.rightScore}`;
     const sw = Math.max(76, ctx.measureText(scoreTxt).width + 20);
     ctx.fillStyle = r.accent;
@@ -690,8 +692,11 @@ export function renderRecreationClubScene(
   ctx.textBaseline = 'middle';
   const portalTxt =
     activeLiveCount > 0
-      ? `⬆ 🏛️ 返回星愿浮岛主楼（🟢 ${activeLiveCount} 人工作中）`
-      : '⬆ 🏛️ 返回星愿浮岛主楼（点击切换）';
+      ? tx(
+          `⬆ 🏛️ 返回星愿浮岛主楼（🟢 ${activeLiveCount} 人工作中）`,
+          `⬆ 🏛️ Return to Main Studio (🟢 ${activeLiveCount} live)`,
+        )
+      : tx('⬆ 🏛️ 返回星愿浮岛主楼（点击切换）', '⬆ 🏛️ Return to Main Studio (Click)');
   ctx.fillText(portalTxt, rp.x + rp.w / 2, rp.y + rp.h / 2 + 0.5);
   ctx.restore();
 }

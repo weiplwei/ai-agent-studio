@@ -1,7 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { bootStudioServer, HostLivenessGuard } from './index.js';
+import {
+  bootStudioServer,
+  handoffStaleHostBoundServer,
+  HostLivenessGuard,
+  STUDIO_VERSION,
+} from './index.js';
 import { resolveDefaultWebDistDir } from './config.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -25,38 +30,9 @@ async function main(): Promise<void> {
       ? bundledCandidate
       : resolveDefaultWebDistDir());
 
-  let booted: Awaited<ReturnType<typeof bootStudioServer>>;
-  try {
-    booted = await bootStudioServer({
-      host: '127.0.0.1',
-      port,
-      extraPorts: port !== 4318 ? [4318] : [],
-      hostBound: true,
-      preferSingleFileHtml: true,
-      sidecarToken: process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN || '',
-      webDistDir,
-    });
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException)?.code === 'EADDRINUSE') {
-      try {
-        const resp = await fetch(`http://127.0.0.1:${port}/api/health`);
-        if (resp.ok) {
-          console.log(`[antigravity-studio/sidecar] reusing healthy server on http://127.0.0.1:${port}`);
-          process.exit(0);
-        }
-      } catch {
-        // fall through to fatal error
-      }
-    }
-    throw err;
-  }
-
-  console.log(
-    `[antigravity-studio/sidecar] listening on http://${booted.serverHandle.host}:${booted.serverHandle.port}`,
-  );
-
   let shuttingDown = false;
   let guard: HostLivenessGuard | null = null;
+  let bootedRef: Awaited<ReturnType<typeof bootStudioServer>> | null = null;
 
   const shutdownOnce = async (reason: string) => {
     if (shuttingDown) return;
@@ -66,15 +42,61 @@ async function main(): Promise<void> {
     const forceTimer = setTimeout(() => process.exit(0), 1800);
     forceTimer.unref?.();
     try {
-      await booted.shutdown();
+      if (bootedRef) {
+        await bootedRef.shutdown();
+      }
     } finally {
       clearTimeout(forceTimer);
       process.exit(0);
     }
   };
 
+  const tryBoot = () =>
+    bootStudioServer({
+      host: '127.0.0.1',
+      port,
+      extraPorts: port !== 4318 ? [4318] : [],
+      hostBound: true,
+      preferSingleFileHtml: true,
+      sidecarToken: process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN || '',
+      webDistDir,
+      onShutdownRequest: (reason) => {
+        void shutdownOnce(reason);
+      },
+    });
+
+  let booted: Awaited<ReturnType<typeof bootStudioServer>>;
+  try {
+    booted = await tryBoot();
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'EADDRINUSE') {
+      const handoff = await handoffStaleHostBoundServer({
+        host: '127.0.0.1',
+        port,
+        expectedVersion: STUDIO_VERSION,
+        expectedWebDistDir: webDistDir,
+      });
+      if (handoff === 'handed_off') {
+        booted = await tryBoot();
+      } else if (handoff === 'reusable') {
+        console.log(`[antigravity-studio/sidecar] reusing healthy server on http://127.0.0.1:${port}`);
+        process.exit(0);
+      } else {
+        throw err;
+      }
+    } else {
+      throw err;
+    }
+  }
+  bootedRef = booted;
+
+  console.log(
+    `[antigravity-studio/sidecar] v${STUDIO_VERSION} listening on http://${booted.serverHandle.host}:${booted.serverHandle.port}`,
+  );
+
   guard = new HostLivenessGuard({
     lsAddress: process.env.ANTIGRAVITY_LS_ADDRESS,
+    parentPid: process.ppid > 1 ? process.ppid : null,
     onExit: (reason) => {
       void shutdownOnce(reason);
     },

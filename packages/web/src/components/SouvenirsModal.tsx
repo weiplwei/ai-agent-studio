@@ -1,5 +1,6 @@
 import React from 'react';
 import { SOUVENIR_DEFS, type SouvenirId } from '../studio/souvenirs.js';
+import { getSouvenirLabel, useStudioLang } from '../studio/i18n.js';
 import { useEscapeKey } from '../hooks/useEscapeKey.js';
 
 interface SouvenirsModalProps {
@@ -9,6 +10,7 @@ interface SouvenirsModalProps {
 }
 
 export const SouvenirsModal: React.FC<SouvenirsModalProps> = ({ earnedIds, isDemo, onClose }) => {
+  const { lang, t } = useStudioLang();
   useEscapeKey(onClose);
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -16,24 +18,30 @@ export const SouvenirsModal: React.FC<SouvenirsModalProps> = ({ earnedIds, isDem
         className="modal-card"
         role="dialog"
         aria-modal="true"
-        aria-label="浮岛纪念册"
+        aria-label={t('浮岛纪念册', 'Souvenir Book')}
         onClick={(e) => e.stopPropagation()}
         style={{ maxWidth: 640 }}
       >
         <div className="panel-header">
           <h3 className="panel-title">
-            📖 浮岛纪念册 · {earnedIds.length} / {SOUVENIR_DEFS.length}
+            📖 {t('浮岛纪念册', 'Souvenir Book')} · {earnedIds.length} / {SOUVENIR_DEFS.length}
           </h3>
           <button type="button" className="cozy-btn" onClick={onClose}>
-            ✕ 关闭
+            ✕ {t('关闭', 'Close')}
           </button>
         </div>
 
         <div className="panel-body">
           <div className="cozy-card" style={{ background: '#FFF7E8', fontSize: 12 }}>
             {isDemo
-              ? '当前为演示模式：演示期间点亮的纪念章仅在本次浏览显示，不会写入本地存档。'
-              : '纯本地娱乐收集纪念章，与真实工作成就完全分开记录，零模型 Token 消耗。'}
+              ? t(
+                  '当前为演示模式：演示期间点亮的纪念章仅在本次浏览显示，不会写入本地存档。',
+                  'Demo mode: souvenirs unlocked here are preview-only and never saved to disk.',
+                )
+              : t(
+                  '纯本地娱乐收集纪念章，与真实工作成就完全分开记录，零模型 Token 消耗。',
+                  'Purely local collectible badges separated from real work stats (zero extra model tokens).',
+                )}
           </div>
 
           <div
@@ -45,6 +53,7 @@ export const SouvenirsModal: React.FC<SouvenirsModalProps> = ({ earnedIds, isDem
           >
             {SOUVENIR_DEFS.map((item) => {
               const unlocked = earnedIds.includes(item.id);
+              const copy = getSouvenirLabel(item.id, item.title, item.hint, lang);
               return (
                 <div
                   key={item.id}
@@ -61,10 +70,10 @@ export const SouvenirsModal: React.FC<SouvenirsModalProps> = ({ earnedIds, isDem
                     {item.icon}
                   </div>
                   <div style={{ fontWeight: 800, fontSize: 13, marginTop: 4 }}>
-                    {item.title}
+                    {copy.title}
                   </div>
                   <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.4 }}>
-                    {item.hint}
+                    {copy.hint}
                   </div>
                   <div
                     style={{
@@ -74,7 +83,7 @@ export const SouvenirsModal: React.FC<SouvenirsModalProps> = ({ earnedIds, isDem
                       color: unlocked ? '#2F6653' : '#9B826D',
                     }}
                   >
-                    {unlocked ? '✓ 已收集' : '未解锁'}
+                    {unlocked ? t('✓ 已收集', '✓ Unlocked') : t('未解锁', 'Locked')}
                   </div>
                 </div>
               );

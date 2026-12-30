@@ -31,8 +31,9 @@ For standalone browser mode without the plugin: `.\scripts\start.ps1` (`http://1
 
 - **Dual Scenes & 4-Area Dollhouse**: Switch between **2.5D Isometric** (2.7K illustrated or vector themes) and **Starlight Dollhouse** (`4F` Roof, `3F–1F` Main Studio, `B1` Club, `B2` Dorm) with day/night lighting, 4 weather modes, and zero character cloning.
 - **Real Data, Zero Fabrication**: Read-only `transcript.jsonl` tailing, `hooks.json` events, and optional `ConversationService` RPCs; never fabricates progress, states, or tokens.
-- **CrossPet Set & 8 Draggable Pets**: Includes all 18 `lokicorvus/crosspet` outfits and 8 HD studio pets. Drag both idle staff and pets across rooms and floors (shake-dizzy feedback, companion/nap easter eggs, species-specific treats), lounge antics theater, and **12** synced souvenir badges (`data/fun-stats.json`).
-- **Idle Pacing & Utilities (v1.0.10)**: Drops to `15 FPS` after 5s idle and pauses rendering/polling while hidden; adds pulsing parent-child subagent links, active agent cycling (`F`), floor shortcuts, and PNG snapshot export (`📷`).
+- **CrossPet Set, Lore & 8 Draggable Pets (v1.1.0)**: Includes all **27** `lokicorvus/crosspet` outfits (11 permanent AI staff including Hunyuan and Antigravity Gemini skins), full character lore & 6 alt-persona skins, 13 signature idle actions, 55 canon pair-chat banters, and 8 HD studio pets with cross-floor drag-and-drop and **12** synced souvenirs (`data/fun-stats.json`).
+- **One-Click ZH/EN Switcher & Hardened Host Shutdown (v1.1.0)**: Switch between **简体中文 / English** right from the top HUD (UI, canvas labels, persona cards, and 4,590+ upstream English lines & pair-chat dialogues); watches parent PID + `/healthz` for clean exit on Antigravity close and hands off stale host-bound versions cleanly on upgrade.
+- **Idle Pacing & Utilities**: Drops to `15 FPS` after 5s idle and pauses rendering/polling while hidden; adds pulsing parent-child subagent links, active agent cycling (`F`), floor shortcuts, and PNG snapshot export (`📷`).
 - **Isolated Demo Mode**: Preview animations safely without touching live data or persistence.
 
 ---
