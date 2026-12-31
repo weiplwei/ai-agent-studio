@@ -264,6 +264,16 @@ export type AvatarStyle = 'crosspet' | 'chibi_vector';
 export type BackdropStyle = 'illustrated' | 'procedural';
 export type SceneMode = 'isometric' | 'dollhouse';
 export type StudioLanguage = 'zh' | 'en';
+export type FestivalId =
+  | 'newyear'
+  | 'spring'
+  | 'lantern'
+  | 'dragonboat'
+  | 'midautumn'
+  | 'national'
+  | 'halloween'
+  | 'christmas';
+export type FestivalMode = 'auto' | 'off' | FestivalId;
 
 export interface StudioSettings {
   maxConcurrency: number;
@@ -275,6 +285,7 @@ export interface StudioSettings {
   officeTheme: OfficeTheme;
   dayNightMode: DayNightMode;
   weather: WeatherMode;
+  festivalMode?: FestivalMode;
   lowPerformanceMode: boolean;
   reducedMotion: boolean;
   muted: boolean;

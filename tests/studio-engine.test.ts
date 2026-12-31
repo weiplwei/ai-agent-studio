@@ -687,4 +687,62 @@ describe('StudioEngine & HookAdapter', () => {
     expect(engine.getSnapshot('demo').funStats?.souvenirs).toEqual(['cheer']);
     expect(engine.getSnapshot('demo').funStats?.lounge.whipCount).toBe(1);
   });
+
+  it('prevents historical or swept non-live sessions from showing contradictory waiting/active workState and persists festivalMode', () => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-state-consistency-'));
+    tempDirs.push(dataDir);
+
+    const store = new JsonStore(dataDir);
+    const engine = new StudioEngine({
+      store,
+      defaultSettings: DEFAULT_SETTINGS,
+      defaultRouting: DEFAULT_MODEL_ROUTING_POLICY,
+      capabilities: DUMMY_CAPS,
+    });
+
+    // Historical waiting event must not leave agent stuck in waiting state
+    engine.applyEvent({
+      id: 'ev-hist-wait',
+      dedupeKey: 'ev-hist-wait',
+      type: 'agent.waiting',
+      timestamp: new Date(Date.now() - 120_000).toISOString(),
+      source: 'transcript',
+      isDemo: false,
+      conversationId: 'conv-hist-wait',
+      isRunning: false,
+      isHistoricalReplay: true,
+    });
+    const histAgent = engine.getSnapshot('live').agents.find((a) => a.conversationId === 'conv-hist-wait');
+    expect(histAgent?.isLive).toBe(false);
+    expect(histAgent?.workState).toBe('idle');
+    expect(histAgent?.waitingReason).toBeNull();
+
+    // Historical tool.started (non-live coding) is normalized to idle on sweep
+    engine.applyEvent({
+      id: 'ev-hist-tool',
+      dedupeKey: 'ev-hist-tool',
+      type: 'tool.started',
+      timestamp: new Date(Date.now() - 120_000).toISOString(),
+      source: 'transcript',
+      isDemo: false,
+      conversationId: 'conv-hist-tool',
+      toolName: 'edit_file',
+      isRunning: false,
+      isHistoricalReplay: true,
+    });
+    engine.sweepStaleAgents(20_000);
+    const sweptAgent = engine.getSnapshot('live').agents.find((a) => a.conversationId === 'conv-hist-tool');
+    expect(sweptAgent?.isLive).toBe(false);
+    expect(sweptAgent?.workState).toBe('idle');
+
+    // festivalMode setting persists cleanly
+    engine.updateSettings({ festivalMode: 'newyear' });
+    const reloaded = new StudioEngine({
+      store: new JsonStore(dataDir),
+      defaultSettings: DEFAULT_SETTINGS,
+      defaultRouting: DEFAULT_MODEL_ROUTING_POLICY,
+      capabilities: DUMMY_CAPS,
+    });
+    expect(reloaded.getSnapshot('live').settings.festivalMode).toBe('newyear');
+  });
 });

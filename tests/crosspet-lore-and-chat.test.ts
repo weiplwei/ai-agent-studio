@@ -22,10 +22,17 @@ import {
 } from '../packages/web/src/studio/i18n.js';
 import {
   CROSSPET_PORTRAIT_IDS,
+  resolveCrossPetPose,
   resolveCrossPetPortrait,
   resolveSafePoseForCharacter,
   type CrossPetPose,
 } from '../packages/web/src/studio/crosspet-sprites.js';
+import {
+  FESTIVAL_CATALOG,
+  FESTIVAL_ORDER,
+  detectCalendarFestival,
+  resolveActiveFestival,
+} from '../packages/web/src/studio/festivals.js';
 import {
   pickRandomSlacking,
   resolveAnticRenderState,
@@ -290,5 +297,45 @@ describe('CrossPet character lore, signature poses & pair-chat theater', () => {
       portraitId: 'hunyuan',
       isExactSkin: true,
     });
+  });
+
+  it('detects Gregorian/Lunar festivals accurately and safely resolves all 8 festival poses across 27 outfits', () => {
+    expect(detectCalendarFestival(new Date(2026, 11, 31))).toBe('newyear');
+    expect(detectCalendarFestival(new Date(2027, 0, 1))).toBe('newyear');
+    expect(detectCalendarFestival(new Date(2027, 1, 6))).toBe('spring');
+    expect(detectCalendarFestival(new Date(2027, 1, 20))).toBe('lantern');
+    expect(detectCalendarFestival(new Date(2027, 5, 9))).toBe('dragonboat');
+    expect(detectCalendarFestival(new Date(2027, 8, 15))).toBe('midautumn');
+    expect(detectCalendarFestival(new Date(2027, 9, 1))).toBe('national');
+    expect(detectCalendarFestival(new Date(2027, 9, 31))).toBe('halloween');
+    expect(detectCalendarFestival(new Date(2027, 11, 25))).toBe('christmas');
+    expect(detectCalendarFestival(new Date(2027, 6, 15))).toBeNull();
+
+    expect(resolveActiveFestival('off', new Date(2027, 0, 1))).toBeNull();
+    expect(resolveActiveFestival('spring', new Date(2027, 6, 15))?.id).toBe('spring');
+
+    const root = path.resolve(process.cwd(), 'packages', 'web', 'public', 'sprites', 'crosspet');
+    const pkgScript = fs.readFileSync(
+      path.resolve(process.cwd(), 'scripts', 'package-plugin.mjs'),
+      'utf8',
+    );
+
+    for (const fid of FESTIVAL_ORDER) {
+      const pose = FESTIVAL_CATALOG[fid].pose;
+      expect(pkgScript, `package-plugin.mjs missing ${pose}`).toContain(`'${pose}'`);
+      for (const id of VALID_CROSSPET_IDS) {
+        const safe = resolveSafePoseForCharacter(id, pose);
+        const f = path.join(root, id, `${safe}.webp`);
+        expect(fs.existsSync(f), `missing festival pose ${id}/${safe}.webp (from ${pose})`).toBe(true);
+      }
+    }
+
+    // Idle unbound staff shows festival pose, while active working staff NEVER overrides real work state
+    expect(resolveCrossPetPose('idle', false, false, 0, true, 'hunyuan', 0, 'fest_newyear')).toBe(
+      'fest_newyear',
+    );
+    expect(resolveCrossPetPose('coding', false, true, 0, true, 'hunyuan', 0, 'fest_newyear')).toBe(
+      'writing',
+    );
   });
 });

@@ -38,6 +38,7 @@ import {
 } from './studio/lounge-antics.js';
 import { useStudioConnection } from './hooks/useStudioConnection.js';
 import { TopHud } from './components/TopHud.js';
+import { getAtmosphereOverlay } from './studio/atmosphere.js';
 import { BottomDock, type ActiveModal } from './components/BottomDock.js';
 import { EmployeeDrawer } from './components/EmployeeDrawer.js';
 import { BossOfficeModal } from './components/BossOfficeModal.js';
@@ -366,6 +367,10 @@ export const App: React.FC = () => {
     }
   };
 
+  const isNightShell = snapshot
+    ? getAtmosphereOverlay(snapshot.settings.dayNightMode).isNight
+    : false;
+
   if (!snapshot) {
     return (
       <div className="studio-viewport" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column', gap: 12 }}>
@@ -384,7 +389,10 @@ export const App: React.FC = () => {
 
   return (
     <StudioLangProvider lang={activeLang}>
-    <main className="studio-viewport" ref={viewportRef}>
+    <main
+      className={`studio-viewport${isNightShell ? ' is-night' : ''}${snapshot.settings.reducedMotion ? ' reduced-motion' : ''}`}
+      ref={viewportRef}
+    >
       <StudioCanvas
         snapshot={snapshot}
         selected={selected}

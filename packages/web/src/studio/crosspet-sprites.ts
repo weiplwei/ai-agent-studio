@@ -168,14 +168,34 @@ export type CrossPetPose =
   | 'starspin'
   | 'gift'
   | 'filming'
-  | 'penguin_scarf';
+  | 'penguin_scarf'
+  | 'fest_newyear'
+  | 'fest_spring'
+  | 'fest_lantern'
+  | 'fest_dragonboat'
+  | 'fest_midautumn'
+  | 'fest_national'
+  | 'fest_halloween'
+  | 'fest_christmas';
+
+const FESTIVE_UNSUPPORTED_SKINS = new Set<string>([
+  'claude-saint',
+  'deepseek-hoodie',
+  'deepseek-knit',
+  'deepseek-pajamas',
+  'deepseek-winter',
+  'gemini-magician',
+  'gpt-onesie',
+]);
 
 export function resolveSafePoseForCharacter(
   characterId: CrossPetCharacterId,
   pose: CrossPetPose,
 ): CrossPetPose {
   let resolved: CrossPetPose = pose;
-  if (resolved === 'sorry' && !characterId.startsWith('claude')) {
+  if (resolved.startsWith('fest_') && FESTIVE_UNSUPPORTED_SKINS.has(characterId)) {
+    resolved = 'happy';
+  } else if (resolved === 'sorry' && !characterId.startsWith('claude')) {
     resolved = 'sulk';
   } else if (resolved === 'float' && !characterId.startsWith('gemini')) {
     resolved = 'surprised';
@@ -267,6 +287,7 @@ export function resolveCrossPetPose(
   reducedMotion: boolean,
   characterId: CrossPetCharacterId,
   phaseOffsetMs = 0,
+  festivalPose?: CrossPetPose | null,
 ): CrossPetPose {
   if (isWalking) return 'running';
 
@@ -299,10 +320,21 @@ export function resolveCrossPetPose(
       return 'thinking';
     case 'idle':
     default: {
-      if (!isLiveBound && !reducedMotion) {
-        const slot = Math.floor((nowMs + phaseOffsetMs) / 1600) % 12;
-        if (slot === 11) return characterId === 'claude' ? 'sleeping-2' : 'sleeping';
-        if (slot === 5) return characterId === 'gemini' ? 'idle-2' : 'idle-blink';
+      if (!isLiveBound) {
+        if (festivalPose) {
+          const safeFest = resolveSafePoseForCharacter(characterId, festivalPose);
+          if (reducedMotion) return safeFest;
+          const festSlot = Math.floor((nowMs + phaseOffsetMs) / 2200) % 10;
+          if (festSlot < 6) return safeFest;
+          if (festSlot === 9) return characterId === 'claude' ? 'sleeping-2' : 'sleeping';
+          if (festSlot === 7) return characterId === 'gemini' ? 'idle-2' : 'idle-blink';
+          return 'idle';
+        }
+        if (!reducedMotion) {
+          const slot = Math.floor((nowMs + phaseOffsetMs) / 1600) % 12;
+          if (slot === 11) return characterId === 'claude' ? 'sleeping-2' : 'sleeping';
+          if (slot === 5) return characterId === 'gemini' ? 'idle-2' : 'idle-blink';
+        }
       }
       return 'idle';
     }

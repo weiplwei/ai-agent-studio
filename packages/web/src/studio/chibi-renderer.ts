@@ -73,6 +73,7 @@ export interface ChibiDrawParams {
   skipOverlay?: boolean;
   loungeAntic?: ActorLoungeRenderState | null;
   pairChat?: { bubbleText: string | null; poseOverride: CrossPetPose } | null;
+  festivalPose?: CrossPetPose | null;
   grabState?: ChibiGrabState | null;
 }
 
@@ -107,6 +108,7 @@ export function renderChibiCharacter(ctx: CanvasRenderingContext2D, p: ChibiDraw
       reducedMotion,
       charId,
       p.phaseOffsetMs ?? 0,
+      p.festivalPose ?? null,
     );
     const pose = grab
       ? resolveSafePoseForCharacter(charId, grab.dizzy ? 'dizzy' : 'float')
@@ -406,6 +408,7 @@ export function renderCharacterOverlay(
     reducedMotion,
     charId,
     phaseOffsetMs,
+    p.festivalPose ?? null,
   );
   const resolvedPose = grab
     ? resolveSafePoseForCharacter(charId, grab.dizzy ? 'dizzy' : 'float')

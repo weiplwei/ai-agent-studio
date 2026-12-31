@@ -4,7 +4,7 @@
   --oak-border: #d9bfa3;
   --oak-dark: #5c4330;
   --ink-primary: #3d2c21;
-  --ink-muted: #7a6250;
+  --ink-muted: #725a48;
   --sage: #5b8e7d;
   --sage-soft: #e6f2ec;
   --coral: #e07a5f;
@@ -13,6 +13,23 @@
   --amber-soft: #fff4dc;
   --sky: #4a7c9b;
   --shadow-cozy: 0 10px 28px rgba(92, 67, 48, 0.14);
+
+  /* Typography scale (legible Chinese & Latin minimums) */
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-md: 15px;
+  --fs-lg: 18px;
+  --fs-xl: 22px;
+
+  /* Unified semantic state colors */
+  --state-working: #2e6a56;
+  --state-working-bg: #e6f4ee;
+  --state-waiting: #8f5c0c;
+  --state-waiting-bg: #fff4dc;
+  --state-error: #a63f28;
+  --state-error-bg: #fdebe6;
+  --state-idle: #6b5b4e;
+  --state-idle-bg: #f3eadc;
 }
 
 * {
@@ -162,9 +179,41 @@ body,
   border-color: #c7a27c;
 }
 
-.cozy-btn:disabled {
-  opacity: 0.55;
+.cozy-btn:disabled,
+.cozy-btn.disabled-locked {
+  opacity: 0.72;
+  background: #f1ebe3;
+  border-color: #d3c6b8;
+  color: #7b6c5e;
   cursor: not-allowed;
+  box-shadow: none;
+}
+
+.cozy-btn.festival-chip {
+  background: linear-gradient(135deg, #fff5dc, #ffe3c4);
+  border-color: #df9b55;
+  color: #7a3e10;
+}
+
+.cozy-btn.festival-chip:hover:not(:disabled) {
+  background: linear-gradient(135deg, #ffefc7, #ffd7ad);
+  border-color: #cf8234;
+}
+
+.modal-card code,
+.drawer-panel code,
+.code-pill {
+  font-family: ui-monospace, 'Cascadia Code', Consolas, 'Courier New', monospace;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  margin: 0 2px;
+  border-radius: 6px;
+  background: #f3e8d7;
+  border: 1px solid #e1ccb1;
+  color: #5a3c24;
+  display: inline-block;
+  vertical-align: baseline;
 }
 
 .cozy-btn.primary {
@@ -232,29 +281,29 @@ body,
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 700;
   padding: 3px 9px;
   border-radius: 999px;
-  background: #f3eadc;
-  color: var(--ink-muted);
+  background: var(--state-idle-bg);
+  color: var(--state-idle);
   white-space: nowrap;
   flex-shrink: 0;
 }
 
 .status-badge.sage {
-  background: var(--sage-soft);
-  color: #2f6653;
+  background: var(--state-working-bg);
+  color: var(--state-working);
 }
 
 .status-badge.coral {
-  background: var(--coral-soft);
-  color: #9e422b;
+  background: var(--state-error-bg);
+  color: var(--state-error);
 }
 
 .status-badge.amber {
-  background: var(--amber-soft);
-  color: #8f5c0c;
+  background: var(--state-waiting-bg);
+  color: var(--state-waiting);
 }
 
 /* Drawers & Modals */
@@ -277,6 +326,7 @@ body,
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  animation: drawerSlideIn 0.24s cubic-bezier(0.2, 0.9, 0.3, 1.12);
 }
 
 .modal-backdrop {
@@ -301,6 +351,7 @@ body,
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  animation: modalPopIn 0.24s cubic-bezier(0.2, 0.9, 0.3, 1.12);
 }
 
 .panel-header {
@@ -854,13 +905,23 @@ body,
   width: 22px;
   height: 22px;
   border-radius: 999px;
-  background: rgba(255, 250, 240, 0.9);
+  background: rgba(255, 250, 240, 0.94);
   border: 1px solid #d9bda0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   font-size: 11px;
   box-shadow: 0 1px 4px rgba(61, 44, 33, 0.18);
+  opacity: 0;
+  transform: scale(0.9);
+  transition: opacity 0.16s ease, transform 0.16s ease;
+  pointer-events: none;
+}
+
+.employee-portrait-frame:hover .employee-portrait-zoom-badge,
+.employee-portrait-frame:focus-visible .employee-portrait-zoom-badge {
+  opacity: 1;
+  transform: scale(1);
 }
 
 .employee-portrait-toggle {
@@ -995,5 +1056,176 @@ body,
 
   .employee-portrait-meta {
     width: 100%;
+  }
+}
+
+/* Spring enter animations for drawers, modals, and popovers */
+@keyframes drawerSlideIn {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes modalPopIn {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+/* Night-mode indigo translucent HUD shell that harmonizes with starry scenes */
+.studio-viewport.is-night .hud-pill-group,
+.studio-viewport.is-night .hud-bottom,
+.studio-viewport.is-night .floor-nav-pill,
+.studio-viewport.is-night .top-settings-popover,
+.studio-viewport.is-night .lounge-action-bar,
+.studio-viewport.is-night .zoom-pill,
+.studio-viewport.is-night .legend-chip,
+.studio-viewport.is-night .lounge-theater-card {
+  background: rgba(26, 30, 56, 0.84);
+  border-color: rgba(145, 158, 224, 0.44);
+  color: #f4eee2;
+  backdrop-filter: blur(12px);
+  box-shadow: 0 12px 32px rgba(8, 10, 28, 0.45);
+}
+
+.studio-viewport.is-night .brand-badge,
+.studio-viewport.is-night .popover-section-label,
+.studio-viewport.is-night .popover-toggle-row {
+  color: #f4eee2;
+}
+
+.studio-viewport.is-night .cozy-btn {
+  background: rgba(44, 50, 88, 0.82);
+  border-color: rgba(145, 158, 224, 0.36);
+  color: #f4eee2;
+}
+
+.studio-viewport.is-night .cozy-btn:hover:not(:disabled) {
+  background: rgba(62, 70, 120, 0.92);
+  border-color: rgba(182, 194, 248, 0.62);
+}
+
+.studio-viewport.is-night .cozy-btn.primary {
+  background: linear-gradient(135deg, #4b8f79, #376e5c);
+  border-color: #6ab59b;
+  color: #ffffff;
+}
+
+.studio-viewport.is-night .cozy-btn.active {
+  background: rgba(224, 174, 88, 0.28);
+  border-color: #eab75a;
+  color: #ffefc8;
+}
+
+.studio-viewport.is-night .cozy-btn.festival-chip {
+  background: linear-gradient(135deg, rgba(235, 172, 78, 0.28), rgba(224, 114, 92, 0.32));
+  border-color: rgba(255, 208, 128, 0.65);
+  color: #fff2d2;
+}
+
+.studio-viewport.is-night .cozy-select {
+  background: rgba(38, 44, 78, 0.9);
+  border-color: rgba(145, 158, 224, 0.42);
+  color: #f4eee2;
+}
+
+.studio-viewport.is-night .status-badge {
+  background: rgba(52, 58, 98, 0.85);
+  color: #d7dcf5;
+}
+
+.studio-viewport.is-night .status-badge.sage {
+  background: rgba(52, 130, 102, 0.36);
+  color: #9bf0cf;
+}
+
+.studio-viewport.is-night .status-badge.amber {
+  background: rgba(222, 156, 46, 0.32);
+  color: #ffdf96;
+}
+
+.studio-viewport.is-night .status-badge.coral {
+  background: rgba(217, 100, 72, 0.36);
+  color: #ffc2b3;
+}
+
+.studio-viewport.is-night .drawer-panel .status-badge,
+.studio-viewport.is-night .modal-card .status-badge {
+  background: var(--state-idle-bg);
+  color: var(--state-idle);
+}
+
+.studio-viewport.is-night .drawer-panel .status-badge.sage,
+.studio-viewport.is-night .modal-card .status-badge.sage {
+  background: var(--state-working-bg);
+  color: var(--state-working);
+}
+
+.studio-viewport.is-night .drawer-panel .status-badge.amber,
+.studio-viewport.is-night .modal-card .status-badge.amber {
+  background: var(--state-waiting-bg);
+  color: var(--state-waiting);
+}
+
+.studio-viewport.is-night .drawer-panel .status-badge.coral,
+.studio-viewport.is-night .modal-card .status-badge.coral {
+  background: var(--state-error-bg);
+  color: var(--state-error);
+}
+
+.studio-viewport.is-night .drawer-panel .cozy-btn,
+.studio-viewport.is-night .modal-card .cozy-btn {
+  background: #fffdf8;
+  border-color: var(--oak-border);
+  color: var(--ink-primary);
+}
+
+.studio-viewport.is-night .drawer-panel .cozy-btn.primary,
+.studio-viewport.is-night .modal-card .cozy-btn.primary {
+  background: linear-gradient(135deg, #5b8e7d, #487868);
+  border-color: #3f6a5b;
+  color: #fff;
+}
+
+.studio-viewport.is-night .drawer-panel .cozy-btn.disabled-locked,
+.studio-viewport.is-night .modal-card .cozy-btn.disabled-locked {
+  background: #f1ebe3;
+  border-color: #d3c6b8;
+  color: #7b6c5e;
+}
+
+.studio-viewport.is-night .drawer-panel .cozy-select,
+.studio-viewport.is-night .modal-card .cozy-select {
+  background: #fffdf9;
+  border-color: var(--oak-border);
+  color: var(--ink-primary);
+}
+
+/* Respect both user setting and OS prefers-reduced-motion */
+.studio-viewport.reduced-motion *,
+.studio-viewport.reduced-motion *::before,
+.studio-viewport.reduced-motion *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
   }
 }

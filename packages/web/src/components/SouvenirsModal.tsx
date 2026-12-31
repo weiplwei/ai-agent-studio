@@ -61,9 +61,12 @@ export const SouvenirsModal: React.FC<SouvenirsModalProps> = ({ earnedIds, isDem
                   style={{
                     background: unlocked ? '#EBF7F1' : '#F8F2E9',
                     borderColor: unlocked ? '#4EA885' : '#E2D0BA',
-                    opacity: unlocked ? 1 : 0.72,
+                    opacity: unlocked ? 1 : 0.74,
                     textAlign: 'center',
                     padding: '12px 10px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    height: '100%',
                   }}
                 >
                   <div style={{ fontSize: 26, filter: unlocked ? 'none' : 'grayscale(0.7)' }}>
@@ -72,15 +75,16 @@ export const SouvenirsModal: React.FC<SouvenirsModalProps> = ({ earnedIds, isDem
                   <div style={{ fontWeight: 800, fontSize: 13, marginTop: 4 }}>
                     {copy.title}
                   </div>
-                  <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.4 }}>
+                  <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 4, lineHeight: 1.45 }}>
                     {copy.hint}
                   </div>
                   <div
                     style={{
-                      marginTop: 6,
-                      fontSize: 10,
+                      marginTop: 'auto',
+                      paddingTop: 8,
+                      fontSize: 11.5,
                       fontWeight: 800,
-                      color: unlocked ? '#2F6653' : '#9B826D',
+                      color: unlocked ? '#2F6653' : '#856C58',
                     }}
                   >
                     {unlocked ? t('✓ 已收集', '✓ Unlocked') : t('未解锁', 'Locked')}

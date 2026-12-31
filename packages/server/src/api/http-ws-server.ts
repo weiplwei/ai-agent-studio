@@ -393,14 +393,14 @@ export async function startStudioHttpWsServer(opts: {
         if (!isAuthed) {
           sendJson(res, 200, {
             ok: true,
-            version: opts.version ?? '1.1.2',
+            version: opts.version ?? '1.2.0',
             hostBound: Boolean(opts.hostBound),
           });
           return;
         }
         sendJson(res, 200, {
           ok: true,
-          version: opts.version ?? '1.1.2',
+          version: opts.version ?? '1.2.0',
           pid: process.pid,
           mode: engine.getMode(),
           hostBound: Boolean(opts.hostBound),

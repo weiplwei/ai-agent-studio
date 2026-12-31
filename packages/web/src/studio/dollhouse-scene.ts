@@ -1,5 +1,6 @@
 import type { DepartmentId } from '@studio/shared';
 import { tx } from './i18n.js';
+import { getFeatheredBackdropCanvas } from './studio-backdrop.js';
 
 export interface DollhouseRoom {
   id: string;
@@ -979,15 +980,35 @@ export function renderDollhouseScene(
   clubPlayerCount = 0,
   isHoveringClubPortal = false,
   hqNote: { label: string; isHover: boolean } | null = null,
+  cameraZoom = 1,
 ): void {
   const isNight = phase === 'night';
+
+  // Soft elliptical floating-island drop shadow beneath the sky island
+  ctx.save();
+  const shadowGrad = ctx.createRadialGradient(0, 422, 60, 0, 422, 640);
+  if (isNight) {
+    shadowGrad.addColorStop(0, 'rgba(10, 12, 34, 0.42)');
+    shadowGrad.addColorStop(0.55, 'rgba(16, 18, 48, 0.18)');
+    shadowGrad.addColorStop(1, 'rgba(16, 18, 48, 0)');
+  } else {
+    shadowGrad.addColorStop(0, 'rgba(92, 74, 108, 0.22)');
+    shadowGrad.addColorStop(0.55, 'rgba(110, 92, 126, 0.09)');
+    shadowGrad.addColorStop(1, 'rgba(110, 92, 126, 0)');
+  }
+  ctx.fillStyle = shadowGrad;
+  ctx.beginPath();
+  ctx.ellipse(0, 422, 640, 74, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
 
   if (customBackdrop) {
     ctx.save();
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
+    const feathered = getFeatheredBackdropCanvas(customBackdrop, 0.065);
     ctx.drawImage(
-      customBackdrop,
+      feathered,
       DOLLHOUSE_BOUNDS.x,
       DOLLHOUSE_BOUNDS.y,
       DOLLHOUSE_BOUNDS.width,
@@ -1152,35 +1173,39 @@ export function renderDollhouseScene(
   }
   ctx.restore();
 
-  // Embedded beam room plaques (always visible along top lintel; active rooms glow with live indicator)
+  // Embedded beam room plaques (high-contrast palette + subtle inverse-zoom legibility)
   ctx.save();
+  const safeZoom = Math.max(0.55, Math.min(1.5, cameraZoom || 1));
+  const plaqueFontPx = Math.max(11.5, Math.min(14, Math.round((11.5 / safeZoom) * 2) / 2));
+  const plaqueH = Math.round(plaqueFontPx + 10);
   for (const room of DOLLHOUSE_ROOMS) {
     const isHot = activeRooms.has(room.department) || (room.alsoMaps?.some((d) => activeRooms.has(d)) ?? false);
-    ctx.font = '700 11px "PingFang SC", "Microsoft YaHei UI", sans-serif';
-    const txt = isHot ? `● 工作中 · ${room.label}` : `◆ ${room.label}`;
-    const tw = ctx.measureText(txt).width + 16;
+    ctx.font = `700 ${plaqueFontPx}px "PingFang SC", "Microsoft YaHei UI", sans-serif`;
+    const txt = isHot ? tx(`● 工作中 · ${room.label}`, `● Working · ${room.label}`) : `◆ ${room.label}`;
+    const tw = ctx.measureText(txt).width + 18;
     const bx = room.id === 'dh-hq' ? room.x + 12 : room.x + 10;
     const by = room.id === 'dh-hq' ? room.y + 32 : room.y + 5;
 
-    ctx.globalAlpha = isHot ? 1 : 0.9;
-    ctx.shadowColor = 'rgba(61, 44, 33, 0.22)';
+    ctx.globalAlpha = isHot ? 1 : 0.94;
+    ctx.shadowColor = 'rgba(42, 30, 22, 0.24)';
     ctx.shadowBlur = 4;
     ctx.shadowOffsetY = 1.5;
-    ctx.fillStyle = isHot ? room.accent : 'rgba(255, 249, 238, 0.94)';
-    ctx.strokeStyle = room.accent;
-    ctx.lineWidth = isHot ? 1.6 : 1.2;
+    // High-contrast sage working badge (WCAG AA > 6:1) vs crisp cream standby badge
+    ctx.fillStyle = isHot ? '#2E6A56' : 'rgba(255, 250, 240, 0.96)';
+    ctx.strokeStyle = isHot ? '#86D3B3' : room.accent;
+    ctx.lineWidth = isHot ? 1.6 : 1.3;
     ctx.beginPath();
-    ctx.roundRect(bx, by, tw, 20, 8);
+    ctx.roundRect(bx, by, tw, plaqueH, 8);
     ctx.fill();
     ctx.shadowColor = 'transparent';
     ctx.shadowBlur = 0;
     ctx.shadowOffsetY = 0;
     ctx.stroke();
 
-    ctx.fillStyle = isHot ? '#FFFFFF' : '#5C4330';
+    ctx.fillStyle = isHot ? '#FFFFFF' : '#4A3525';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(txt, bx + tw / 2, by + 10.5);
+    ctx.fillText(txt, bx + tw / 2, by + plaqueH / 2 + 0.5);
   }
 
   // Clickable B1 Underground Club entrance signpost on 1F right flower meadow

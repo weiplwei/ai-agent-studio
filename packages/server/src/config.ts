@@ -198,6 +198,7 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
       officeTheme: uiDefaultsRaw.officeTheme ?? 'warm_oak',
       dayNightMode: uiDefaultsRaw.dayNightMode ?? 'auto',
       weather: uiDefaultsRaw.weather ?? 'clear',
+      festivalMode: uiDefaultsRaw.festivalMode ?? 'auto',
       lowPerformanceMode: uiDefaultsRaw.lowPerformanceMode ?? false,
       reducedMotion: uiDefaultsRaw.reducedMotion ?? false,
       muted: uiDefaultsRaw.muted ?? true,

@@ -163,6 +163,14 @@ const ACTIVE_CROSSPET_POSES = new Set([
   'gift',
   'filming',
   'penguin_scarf',
+  'fest_newyear',
+  'fest_spring',
+  'fest_lantern',
+  'fest_dragonboat',
+  'fest_midautumn',
+  'fest_national',
+  'fest_halloween',
+  'fest_christmas',
 ]);
 
 fs.rmSync(distPluginDir, { recursive: true, force: true });

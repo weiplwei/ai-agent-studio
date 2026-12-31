@@ -135,6 +135,7 @@ import {
   type ConfettiPiece,
   type WeatherParticle,
 } from './atmosphere.js';
+import { renderFestivalDecor, resolveActiveFestival } from './festivals.js';
 import { studioAudio } from './audio.js';
 import { runSceneFrames, useScenePace } from './scene-pacing.js';
 
@@ -1596,6 +1597,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
       const isDormFloor = isDollhouse && activeFloorRef.current === -2;
       const isExtraFloor = isClubFloor || isRoofFloor || isDormFloor;
       const timePhase = resolveTimePhase(snap.settings.dayNightMode);
+      const activeFestival = resolveActiveFestival(snap.settings.festivalMode);
       const dollhouseBackdrop = isDollhouse && !isExtraFloor ? getDollhouseBackdropImage(atmo.isNight) : null;
       const clubBackdrop = isClubFloor ? getClubBackdropImage(atmo.isNight) : null;
       const roofBackdrop = isRoofFloor ? getRoofBackdropImage(atmo.isNight) : null;
@@ -2161,6 +2163,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           floorSplit?.clubKeys.size ?? 0,
           portalHoverRef.current === 'to_club',
           hqNote,
+          cam.zoom,
         );
         if (!dollhouseBackdrop) {
           renderWarmIndoorLamps(
@@ -2532,6 +2535,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
             skipOverlay: true,
             loungeAntic: anticRender,
             pairChat: pairChatRender,
+            festivalPose: activeFestival?.pose ?? null,
             grabState: isDragged
               ? {
                   active: true,
@@ -2708,6 +2712,7 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
           labelOffsetY,
           loungeAntic: anticRender,
           pairChat: pairChatRender,
+          festivalPose: activeFestival?.pose ?? null,
           grabState: isDragged
             ? {
                 active: true,
@@ -2730,9 +2735,12 @@ export const StudioCanvas: React.FC<StudioCanvasProps> = ({
         ctx.fillRect(0, 0, viewW, viewH);
       }
 
-      // Weather & Confetti particles (skipped in low-performance mode)
+      // Weather, Festival & Confetti particles (skipped in low-performance mode)
       if (!snap.settings.lowPerformanceMode && !snap.settings.reducedMotion) {
         renderWeather(ctx, snap.settings.weather, weatherRef.current, viewW, viewH, dt);
+      }
+      if (!snap.settings.lowPerformanceMode && activeFestival) {
+        renderFestivalDecor(ctx, activeFestival, viewW, viewH, nowMs, snap.settings.reducedMotion);
       }
       if (confettiRef.current.length > 0) {
         confettiRef.current = renderConfetti(ctx, confettiRef.current, dt);

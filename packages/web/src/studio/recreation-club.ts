@@ -1,5 +1,6 @@
 import type { ChibiClubMotion } from './chibi-renderer.js';
 import { getClubRoomLabel, tx } from './i18n.js';
+import { getFeatheredBackdropCanvas } from './studio-backdrop.js';
 
 export type ClubRoomId = 'b1-esports' | 'b1-pingpong' | 'b1-billiards' | 'b1-gym';
 
@@ -525,7 +526,7 @@ export function renderRecreationClubScene(
     ctx.save();
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(customBackdrop, -720, -480, 1440, 960);
+    ctx.drawImage(getFeatheredBackdropCanvas(customBackdrop, 0.05), -720, -480, 1440, 960);
     ctx.restore();
   } else {
     ctx.save();

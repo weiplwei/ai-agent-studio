@@ -408,7 +408,18 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
                 <div className="kv-grid">
                   <div>
                     <div className="kv-label">{t('当前状态', 'State')}</div>
-                    <div className="kv-value">{getWorkStateLabel(agent.workState, lang)}</div>
+                    <div className="kv-value">
+                      {!agent.isLive &&
+                      agent.workState !== 'completed' &&
+                      agent.workState !== 'error' &&
+                      agent.workState !== 'offline' &&
+                      agent.workState !== 'idle'
+                        ? t(
+                            `已结束（最后记录：${getWorkStateLabel(agent.workState, lang)}）`,
+                            `Ended (last: ${getWorkStateLabel(agent.workState, lang)})`,
+                          )
+                        : getWorkStateLabel(agent.workState, lang)}
+                    </div>
                   </div>
                   <div>
                     <div className="kv-label">{t('运行时长', 'Duration')}</div>

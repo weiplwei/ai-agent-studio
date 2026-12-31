@@ -281,9 +281,11 @@ export const BossOfficeModal: React.FC<BossOfficeModalProps> = ({
                   </div>
                 )}
 
-                <div style={{ padding: '8px 10px', borderRadius: 10, background: '#F7F1E3', fontSize: 12 }}>
+                <div style={{ padding: '8px 10px', borderRadius: 10, background: '#F7F1E3', fontSize: 12, lineHeight: 1.6 }}>
                   <strong>{t('智能模型分工建议：', 'Recommended Model Tier: ')}</strong>
-                  <code>{previewRec.tier}</code> ({t('别名', 'alias')} <code>{previewRec.modelAlias}</code>) · {previewRec.reason}
+                  <code className="code-pill">{previewRec.tier}</code>
+                  {' '}
+                  ({t('别名', 'alias')} <code className="code-pill">{previewRec.modelAlias}</code>) · {previewRec.reason}
                   {previewRec.shouldParallelize
                     ? t(' · 建议拆分为并行子任务。', ' · Recommended to parallelize.')
                     : t(' · 单 Agent 即可高效完成。', ' · Single agent is sufficient.')}
@@ -300,12 +302,12 @@ export const BossOfficeModal: React.FC<BossOfficeModalProps> = ({
 
                   <button
                     type="button"
-                    className="cozy-btn coral"
+                    className={`cozy-btn ${canDirectDispatch ? 'primary' : 'disabled-locked'}`}
                     disabled={!canDirectDispatch}
                     title={canDirectDispatch ? t('直接派发到 Antigravity', 'Dispatch live to Antigravity') : snapshot.capabilities.taskDispatch.reason}
                     onClick={() => handleCreateAndMaybeDispatch(true)}
                   >
-                    🚀 {t('直接派发真实会话', 'Dispatch Live Session')}
+                    {canDirectDispatch ? '🚀' : '🔒'} {t('直接派发真实会话', 'Dispatch Live Session')}
                   </button>
 
                   <button

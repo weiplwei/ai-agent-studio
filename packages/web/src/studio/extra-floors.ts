@@ -1,6 +1,7 @@
 import type { ChibiClubMotion } from './chibi-renderer.js';
 import type { CrossPetPose } from './crosspet-sprites.js';
 import { DOLLHOUSE_BOUNDS } from './dollhouse-scene.js';
+import { getFeatheredBackdropCanvas } from './studio-backdrop.js';
 import { tx } from './i18n.js';
 
 export interface ExtraFloorSlot {
@@ -420,7 +421,7 @@ export function renderRoofScene(
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(
-      backdropImg,
+      getFeatheredBackdropCanvas(backdropImg, 0.06),
       DOLLHOUSE_BOUNDS.x,
       DOLLHOUSE_BOUNDS.y,
       DOLLHOUSE_BOUNDS.width,
@@ -484,7 +485,7 @@ export function renderDormScene(
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(
-      backdropImg,
+      getFeatheredBackdropCanvas(backdropImg, 0.06),
       DOLLHOUSE_BOUNDS.x,
       DOLLHOUSE_BOUNDS.y,
       DOLLHOUSE_BOUNDS.width,

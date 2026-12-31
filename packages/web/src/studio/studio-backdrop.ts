@@ -115,3 +115,58 @@ export function getRoofBackdropImage(isNight: boolean): HTMLImageElement | null 
 export function getDormBackdropImage(isNight: boolean): HTMLImageElement | null {
   return getStudioBackdropImage(isNight ? 'dollhouse_dorm_night' : 'dollhouse_dorm_day');
 }
+
+const featheredBackdropCache = new WeakMap<HTMLImageElement, HTMLCanvasElement>();
+
+/**
+ * Generates and caches an offscreen copy of a backdrop image with softly feathered
+ * outer edges so rectangular image boundaries blend seamlessly into the sky gradient.
+ */
+export function getFeatheredBackdropCanvas(
+  img: HTMLImageElement,
+  featherRatio = 0.065,
+): CanvasImageSource {
+  if (typeof document === 'undefined' || !img.complete || img.naturalWidth <= 0 || img.naturalHeight <= 0) {
+    return img;
+  }
+  const existing = featheredBackdropCache.get(img);
+  if (existing) return existing;
+
+  try {
+    const w = img.naturalWidth;
+    const h = img.naturalHeight;
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return img;
+
+    ctx.drawImage(img, 0, 0, w, h);
+
+    // Apply soft alpha feathering on all 4 outer edges without touching the core illustration
+    ctx.globalCompositeOperation = 'destination-in';
+    const fx = Math.max(12, Math.round(w * featherRatio));
+    const fy = Math.max(12, Math.round(h * featherRatio));
+
+    const hGrad = ctx.createLinearGradient(0, 0, w, 0);
+    hGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    hGrad.addColorStop(fx / w, 'rgba(0, 0, 0, 1)');
+    hGrad.addColorStop(1 - fx / w, 'rgba(0, 0, 0, 1)');
+    hGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = hGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    const vGrad = ctx.createLinearGradient(0, 0, 0, h);
+    vGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    vGrad.addColorStop(fy / h, 'rgba(0, 0, 0, 1)');
+    vGrad.addColorStop(1 - fy / h, 'rgba(0, 0, 0, 1)');
+    vGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = vGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    featheredBackdropCache.set(img, canvas);
+    return canvas;
+  } catch {
+    return img;
+  }
+}

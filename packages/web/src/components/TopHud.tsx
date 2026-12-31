@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import type {
   BackdropStyle,
   DayNightMode,
+  FestivalMode,
   OfficeTheme,
   SceneMode,
   StudioLanguage,
@@ -9,6 +10,13 @@ import type {
   StudioSnapshot,
   WeatherMode,
 } from '@studio/shared';
+import {
+  FESTIVAL_CATALOG,
+  FESTIVAL_ORDER,
+  getFestivalGreeting,
+  getFestivalLabel,
+  resolveActiveFestival,
+} from '../studio/festivals.js';
 import { useStudioLang } from '../studio/i18n.js';
 
 interface TopHudProps {
@@ -161,6 +169,22 @@ export const TopHud: React.FC<TopHudProps> = ({
           🌐 {isEn ? '中文' : 'EN'}
         </button>
 
+        {(() => {
+          const activeFest = resolveActiveFestival(settings.festivalMode);
+          if (!activeFest) return null;
+          return (
+            <button
+              type="button"
+              className="cozy-btn festival-chip"
+              onClick={() => setMenuOpen((o) => !o)}
+              title={t('节日装扮已启用 · 点击可切换或预览其他节日', 'Festival decor active · Click to switch or preview festivals')}
+            >
+              <span>{activeFest.icon}</span>
+              <span>{getFestivalGreeting(activeFest, lang)}</span>
+            </button>
+          );
+        })()}
+
         <button
           type="button"
           className={`cozy-btn ${menuOpen ? 'active' : ''}`}
@@ -288,6 +312,29 @@ export const TopHud: React.FC<TopHudProps> = ({
                   type="button"
                   className={`cozy-btn ${settings.weather === id ? 'primary' : ''}`}
                   onClick={() => onUpdateSettings({ weather: id })}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div className="popover-section-label">{t('🎉 节日装扮 (零 Token)', '🎉 Festival Decor (0 Token)')}</div>
+            <div className="popover-chip-row">
+              {([
+                ['auto', t('✨ 自动', '✨ Auto')],
+                ['off', t('关闭', 'Off')],
+                ...FESTIVAL_ORDER.map(
+                  (fid): [FestivalMode, string] => [
+                    fid,
+                    `${FESTIVAL_CATALOG[fid].icon} ${getFestivalLabel(FESTIVAL_CATALOG[fid], lang)}`,
+                  ],
+                ),
+              ] as Array<[FestivalMode, string]>).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={`cozy-btn ${(settings.festivalMode ?? 'auto') === id ? 'primary' : ''}`}
+                  onClick={() => onUpdateSettings({ festivalMode: id })}
                 >
                   {label}
                 </button>

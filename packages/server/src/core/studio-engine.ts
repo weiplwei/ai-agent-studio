@@ -322,6 +322,20 @@ export class StudioEngine {
     ) {
       allowed.weather = patch.weather;
     }
+    if (
+      patch.festivalMode === 'auto' ||
+      patch.festivalMode === 'off' ||
+      patch.festivalMode === 'newyear' ||
+      patch.festivalMode === 'spring' ||
+      patch.festivalMode === 'lantern' ||
+      patch.festivalMode === 'dragonboat' ||
+      patch.festivalMode === 'midautumn' ||
+      patch.festivalMode === 'national' ||
+      patch.festivalMode === 'halloween' ||
+      patch.festivalMode === 'christmas'
+    ) {
+      allowed.festivalMode = patch.festivalMode;
+    }
     if (typeof patch.lowPerformanceMode === 'boolean') allowed.lowPerformanceMode = patch.lowPerformanceMode;
     if (typeof patch.reducedMotion === 'boolean') allowed.reducedMotion = patch.reducedMotion;
     if (typeof patch.muted === 'boolean') allowed.muted = patch.muted;
@@ -878,9 +892,16 @@ export class StudioEngine {
       }
 
       case 'agent.waiting': {
-        agent.workState = 'waiting';
-        agent.waitingReason = redactText(event.waitingReason ?? '等待子任务或外部响应', 120);
-        timelineSummary = `${agent.displayName} 等待中：${agent.waitingReason}`;
+        const isInactiveWait = Boolean(event.isHistoricalReplay) || event.isRunning === false;
+        if (isInactiveWait) {
+          agent.isLive = false;
+          agent.workState = 'idle';
+          agent.waitingReason = null;
+        } else {
+          agent.workState = 'waiting';
+          agent.waitingReason = redactText(event.waitingReason ?? '等待子任务或外部响应', 120);
+        }
+        timelineSummary = `${agent.displayName} ${isInactiveWait ? '会话已暂停/结束' : `等待中：${agent.waitingReason}`}`;
         break;
       }
 
@@ -1370,7 +1391,8 @@ export class StudioEngine {
       if (agent.isLive) {
         if (age > staleWindowMs && agent.workState !== 'awaiting_approval') {
           agent.isLive = false;
-          if (agent.workState !== 'completed' && agent.workState !== 'error') {
+          agent.waitingReason = null;
+          if (agent.workState !== 'completed' && agent.workState !== 'error' && agent.workState !== 'offline') {
             agent.workState = 'idle';
             agent.stateLabel = WORK_STATE_LABELS.idle;
           }
@@ -1383,6 +1405,17 @@ export class StudioEngine {
           }
           changed = true;
         }
+      } else if (
+        agent.workState !== 'completed' &&
+        agent.workState !== 'error' &&
+        agent.workState !== 'offline' &&
+        agent.workState !== 'idle'
+      ) {
+        // Ensure non-live historical sessions never display an active/waiting workState
+        agent.workState = 'idle';
+        agent.stateLabel = WORK_STATE_LABELS.idle;
+        agent.waitingReason = null;
+        changed = true;
       } else if (agent.rosterEmployeeId && age > staleWindowMs) {
         // After recent completion celebration (~staleWindowMs), unbind seat so employee walks back to Break Lounge
         const emp = this.live.roster.find((r) => r.id === agent.rosterEmployeeId);
