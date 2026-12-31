@@ -334,7 +334,7 @@ export async function startStudioHttpWsServer(opts: {
       if ((pathname === '/api/health' || pathname === '/healthz') && method === 'GET') {
         sendJson(res, 200, {
           ok: true,
-          version: opts.version ?? '1.1.0',
+          version: opts.version ?? '1.1.1',
           pid: process.pid,
           mode: engine.getMode(),
           hostBound: Boolean(opts.hostBound),

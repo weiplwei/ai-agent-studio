@@ -21,3 +21,14 @@ Includes the full upstream `characters/` directory (all 11 base AI characters, 1
 - **Source Project**: [lokicorvus/crosspet](https://github.com/lokicorvus/crosspet) (`app/web/pair-chat.js`)
 - **Code License**: MIT License (Copyright (c) 2026 lokicorvus and CrossPet contributors)
 - Adapted for local zero-token idle banter across all 11 base characters, 6 personality-changing skins, 3 crossover skin combos, and seasonal outfit compliments.
+
+## CrossPet Full-Body Reference Portraits (`packages/web/public/sprites/portraits/`)
+
+- **Source Project**: [lokicorvus/crosspet](https://github.com/lokicorvus/crosspet) (unofficial community fan project)
+  - 18 UR character & outfit portraits (`gpt`, `gpt-astra`, `gpt-onesie`, `claude`, `claude-saint`, `deepseek`, `deepseek-hoodie`, `deepseek-knit`, `deepseek-pajamas`, `deepseek-winter`, `gemini`, `gemini-magician`, `glm`, `qwen`, `grok`, `kimi`, `doubao`, `minimax`): sourced from upstream `art/抽卡/UR定妆/<id>.webp`
+  - 1 Hunyuan full-body reference (`hunyuan.webp`): converted to WebP from upstream `art/任务/2026-12-25-混元-Q版试画/参考图/混元.png`
+- **Community Character Design Attribution** (following upstream `characters/LICENSE.md`):
+  - **DeepSeek**: Prototype 「溟月」 by **上善无形** (2025-06, CC BY-NC-SA 4.0); whale-maid design by Bilibili **ZipZipPipe**
+  - **GPT / GLM / Qwen (千问) / Kimi / Doubao (豆包) / MiniMax / Hunyuan (混元) / Grok**: Original character designs by Bilibili **ZipZipPipe**, adapted for CrossPet
+  - **Gemini / Claude**: Popular community Gemini-chan & Claude-chan character designs adapted by CrossPet
+- **Non-Commercial & Takedown Notice**: These portraits are included strictly for **non-commercial** in-app staff profile display with attribution to CrossPet and the community creators above. Rights to third-party community designs remain with their respective original authors. If any original rights holder objects to inclusion, please open a GitHub issue and the corresponding artwork will be modified or removed promptly.

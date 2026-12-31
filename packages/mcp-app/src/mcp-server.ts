@@ -153,6 +153,43 @@ function resolveCrossPetSpriteFile(characterId: string, pose: string): string | 
   return null;
 }
 
+const VALID_PORTRAIT_IDS = new Set([
+  'gpt',
+  'gpt-astra',
+  'gpt-onesie',
+  'claude',
+  'claude-saint',
+  'deepseek',
+  'deepseek-hoodie',
+  'deepseek-knit',
+  'deepseek-pajamas',
+  'deepseek-winter',
+  'gemini',
+  'gemini-magician',
+  'glm',
+  'qwen',
+  'grok',
+  'kimi',
+  'doubao',
+  'minimax',
+  'hunyuan',
+]);
+
+function resolvePortraitFile(portraitId: string): string | null {
+  const safe = String(portraitId || '').trim();
+  if (!VALID_PORTRAIT_IDS.has(safe)) return null;
+  const roots = [
+    path.resolve(__dirname, '..', 'web', 'sprites', 'portraits'),
+    path.resolve(__dirname, '..', '..', 'web', 'public', 'sprites', 'portraits'),
+    path.resolve(process.cwd(), 'packages', 'web', 'public', 'sprites', 'portraits'),
+  ];
+  for (const root of roots) {
+    const candidate = path.join(root, `${safe}.webp`);
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
 const VALID_PET_IDS = new Set([
   'shiba',
   'husky',
@@ -528,12 +565,42 @@ async function main(): Promise<void> {
             ui: { visibility: ['app'] },
           },
         },
+        {
+          name: 'studio_get_portrait',
+          title: 'Read CrossPet Full-Body Portrait Data URL',
+          description: 'App-only tool returning a CrossPet full-body portrait WebP as a data URL when sandbox CSP blocks localhost images',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              portraitId: { type: 'string' },
+            },
+            required: ['portraitId'],
+          },
+          _meta: {
+            ui: { visibility: ['app'] },
+          },
+        },
       ],
     };
   });
 
   server.setRequestHandler(CallToolRequestSchema, async (req) => {
     const name = req.params.name;
+    if (name === 'studio_get_portrait') {
+      const args = (req.params.arguments ?? {}) as { portraitId?: string };
+      const filePath = resolvePortraitFile(String(args.portraitId ?? 'doubao'));
+      const dataUrl = filePath ? readAssetDataUrl(filePath, 'image/webp') : null;
+      if (!dataUrl) {
+        return {
+          content: [{ type: 'text', text: 'Portrait not found' }],
+          structuredContent: { ok: false, dataUrl: null },
+        };
+      }
+      return {
+        content: [{ type: 'text', text: 'OK' }],
+        structuredContent: { ok: true, dataUrl },
+      };
+    }
     if (name === 'studio_get_pet_sprite') {
       const args = (req.params.arguments ?? {}) as { petId?: string };
       const filePath = resolvePetSpriteFile(String(args.petId ?? 'shiba'));

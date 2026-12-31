@@ -12,6 +12,7 @@ import {
 import {
   CROSSPET_CATALOG,
   getOutfitsForCrossPet,
+  resolveCrossPetPortrait,
 } from '../studio/crosspet-sprites.js';
 import { getCrossPetPersona } from '../studio/crosspet-lore.js';
 import {
@@ -25,6 +26,7 @@ import type { SelectedEntity } from '../studio/StudioCanvas.js';
 import type { LoungeActionKind, LoungeAnticStats } from '../studio/lounge-antics.js';
 import { useEscapeKey } from '../hooks/useEscapeKey.js';
 import { CrossPetImg } from './CrossPetImg.js';
+import { CrossPetPortraitImg } from './CrossPetPortraitImg.js';
 
 interface EmployeeDrawerProps {
   selected: SelectedEntity;
@@ -68,6 +70,8 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
 
   const [editing, setEditing] = useState(false);
   const [showAllTools, setShowAllTools] = useState(false);
+  const [portraitMode, setPortraitMode] = useState<'full' | 'chibi'>('full');
+  const [lightboxOpen, setLightboxOpen] = useState(false);
   const [nameDraft, setNameDraft] = useState(roster?.name ?? '');
   const [deptDraft, setDeptDraft] = useState<DepartmentId>(roster?.department ?? 'engineering');
   const [tagDraft, setTagDraft] = useState(roster?.personalityTag ?? '');
@@ -76,11 +80,18 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
   const [outfitColor, setOutfitColor] = useState(roster?.appearance.outfitColor ?? '#5B8E7D');
   const [hairColor, setHairColor] = useState(roster?.appearance.hairColor ?? '#3B2F2F');
 
-  useEscapeKey(onClose);
+  useEscapeKey(() => {
+    if (lightboxOpen) {
+      setLightboxOpen(false);
+      return;
+    }
+    onClose();
+  });
 
   useEffect(() => {
     setShowAllTools(false);
-  }, [agent?.id]);
+    setLightboxOpen(false);
+  }, [agent?.id, roster?.id]);
 
   const copyToClipboard = async (text: string, label: string) => {
     try {
@@ -117,7 +128,12 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
   if (!roster && !agent) return null;
 
   const deptId = agent?.department ?? roster?.department ?? 'hq';
-  const persona = roster ? getCrossPetPersona(roster.appearance.crosspetId, lang) : null;
+  const activeCrosspetId: CrossPetCharacterId = editing
+    ? crosspetId
+    : (roster?.appearance.crosspetId ?? 'doubao');
+  const persona = roster ? getCrossPetPersona(activeCrosspetId, lang) : null;
+  const portraitInfo = roster ? resolveCrossPetPortrait(activeCrosspetId) : null;
+  const isSkinVariant = activeCrosspetId.includes('-');
   const firstSignature = persona?.signatureActions[0] ?? null;
   const parentAgent = agent?.parentId ? snapshot.agents.find((a) => a.id === agent.parentId) : undefined;
   const childAgents = (agent?.childIds ?? [])
@@ -198,6 +214,125 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
         </div>
 
         <div className="panel-body">
+          {roster && portraitInfo && (
+            <div className="cozy-card employee-portrait-card">
+              <div className="employee-portrait-stage">
+                <button
+                  type="button"
+                  className="employee-portrait-frame"
+                  onClick={() => setLightboxOpen(true)}
+                  title={t('点击放大查看高清全身立绘', 'Click to view full-resolution portrait')}
+                >
+                  {portraitMode === 'full' ? (
+                    <CrossPetPortraitImg
+                      portraitId={portraitInfo.portraitId}
+                      alt={roster.name}
+                      className="employee-portrait-img"
+                    />
+                  ) : (
+                    <CrossPetImg
+                      characterId={activeCrosspetId}
+                      pose="idle"
+                      alt={roster.name}
+                      className="employee-portrait-img chibi"
+                    />
+                  )}
+                  <span className="employee-portrait-zoom-badge" aria-hidden="true">
+                    🔍
+                  </span>
+                </button>
+                <div className="employee-portrait-toggle">
+                  <button
+                    type="button"
+                    className={`portrait-pill ${portraitMode === 'full' ? 'active' : ''}`}
+                    onClick={() => setPortraitMode('full')}
+                  >
+                    {t('原版立绘', 'Portrait')}
+                  </button>
+                  <button
+                    type="button"
+                    className={`portrait-pill ${portraitMode === 'chibi' ? 'active' : ''}`}
+                    onClick={() => setPortraitMode('chibi')}
+                  >
+                    {t('Q版', 'Chibi')}
+                  </button>
+                </div>
+              </div>
+
+              <div className="employee-portrait-meta">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <strong style={{ color: '#4A3525', fontSize: 13 }}>
+                    {persona ? persona.title : roster.name}
+                  </strong>
+                  {isSkinVariant && (
+                    <span
+                      className={`status-badge ${portraitInfo.isExactSkin ? 'amber' : ''}`}
+                      style={{ fontSize: 10, padding: '1px 6px' }}
+                    >
+                      {portraitInfo.isExactSkin
+                        ? t('✨ 皮肤定妆', '✨ Skin Art')
+                        : t('原版参考', 'Base Art')}
+                    </span>
+                  )}
+                  {persona?.skinBadge && (
+                    <span
+                      className={`status-badge ${persona.hasAltPersona ? 'amber' : ''}`}
+                      style={{ fontSize: 10, padding: '1px 6px' }}
+                    >
+                      {persona.skinBadge}
+                    </span>
+                  )}
+                </div>
+
+                {persona && (
+                  <>
+                    <div className="employee-portrait-quote">
+                      {isEn ? `"${persona.greeting}"` : `「${persona.greeting}」`}
+                    </div>
+                    <div style={{ fontSize: 11.5, color: 'var(--ink-primary)', lineHeight: 1.45 }}>
+                      {persona.archetype}
+                    </div>
+                    <div style={{ fontSize: 11, color: 'var(--ink-muted)', lineHeight: 1.4 }}>
+                      {t('口吻：', 'Voice: ')}{persona.speechStyle}
+                    </div>
+                  </>
+                )}
+
+                {persona && persona.signatureActions.length > 0 && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 2 }}>
+                    {persona.signatureActions.map((act) => (
+                      <span
+                        key={act.pose}
+                        style={{
+                          fontSize: 10.5,
+                          padding: '1px 7px',
+                          borderRadius: 999,
+                          background: '#F6ECDF',
+                          border: '1px solid #E3CEB4',
+                          color: '#5C4330',
+                          fontWeight: 600,
+                        }}
+                      >
+                        {act.icon} {isEn ? act.enLabel : act.label}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                <div style={{ marginTop: 'auto', paddingTop: 4, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="cozy-btn"
+                    style={{ fontSize: 11, padding: '3px 9px' }}
+                    onClick={() => setLightboxOpen(true)}
+                  >
+                    🖼️ {t('查看大图', 'Full Portrait')}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           {!agent && roster && (
             <div className="cozy-card" style={{ background: '#F7F1E3' }}>
               <h4>{t('当前状态：空闲 / 未分配真实 Agent 实例', 'Status: Idle / No Live Agent Bound')}</h4>
@@ -500,55 +635,6 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
                   </div>
                 </div>
               </div>
-              {persona && (
-                <div
-                  style={{
-                    marginBottom: 8,
-                    padding: '8px 10px',
-                    borderRadius: 10,
-                    background: '#FFFDF7',
-                    border: '1px solid #EADBC8',
-                    fontSize: 11.5,
-                    lineHeight: 1.5,
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 4 }}>
-                    <strong style={{ color: '#4A3525' }}>📖 {t('CrossPet 设定', 'CrossPet Lore')} · {persona.title}</strong>
-                    {persona.skinBadge && (
-                      <span className={`status-badge ${persona.hasAltPersona ? 'amber' : ''}`} style={{ fontSize: 10, padding: '1px 6px' }}>
-                        {persona.skinBadge}
-                      </span>
-                    )}
-                  </div>
-                  <div style={{ color: '#7D4E2D', fontStyle: 'italic', marginBottom: 3 }}>
-                    {isEn ? `"${persona.greeting}"` : `「${persona.greeting}」`}
-                  </div>
-                  <div style={{ color: 'var(--ink-primary)' }}>{persona.archetype}</div>
-                  <div style={{ color: 'var(--ink-muted)', marginTop: 2 }}>
-                    {t('说话口吻：', 'Voice Style: ')}{persona.speechStyle}
-                  </div>
-                  {persona.signatureActions.length > 0 && (
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 5 }}>
-                      {persona.signatureActions.map((act) => (
-                        <span
-                          key={act.pose}
-                          style={{
-                            fontSize: 10.5,
-                            padding: '1px 7px',
-                            borderRadius: 999,
-                            background: '#F6ECDF',
-                            border: '1px solid #E3CEB4',
-                            color: '#5C4330',
-                            fontWeight: 600,
-                          }}
-                        >
-                          {act.icon} {isEn ? act.enLabel : act.label}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
               <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{getEntertainmentDisclaimer(lang)}</div>
 
               {editing && (
@@ -630,6 +716,85 @@ export const EmployeeDrawer: React.FC<EmployeeDrawerProps> = ({
           )}
         </div>
       </aside>
+
+      {lightboxOpen && roster && portraitInfo && (
+        <div
+          className="portrait-lightbox-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t('高清角色立绘预览', 'Full-resolution character portrait')}
+          onClick={(e) => {
+            e.stopPropagation();
+            setLightboxOpen(false);
+          }}
+        >
+          <div className="portrait-lightbox-card" onClick={(e) => e.stopPropagation()}>
+            <div className="portrait-lightbox-header">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <strong style={{ color: 'var(--oak-dark)', fontSize: 14 }}>
+                  {roster.name}
+                  {persona ? ` · ${persona.title}` : ''}
+                </strong>
+                {isSkinVariant && (
+                  <span className={`status-badge ${portraitInfo.isExactSkin ? 'amber' : ''}`} style={{ fontSize: 10.5 }}>
+                    {portraitInfo.isExactSkin
+                      ? t('✨ 皮肤定妆立绘', '✨ Skin Portrait')
+                      : t('原版形象立绘', 'Base Portrait')}
+                  </span>
+                )}
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <button
+                  type="button"
+                  className={`cozy-btn ${portraitMode === 'full' ? 'primary' : ''}`}
+                  style={{ fontSize: 11, padding: '3px 9px' }}
+                  onClick={() => setPortraitMode('full')}
+                >
+                  {t('原版立绘', 'Portrait')}
+                </button>
+                <button
+                  type="button"
+                  className={`cozy-btn ${portraitMode === 'chibi' ? 'primary' : ''}`}
+                  style={{ fontSize: 11, padding: '3px 9px' }}
+                  onClick={() => setPortraitMode('chibi')}
+                >
+                  {t('Q版对照', 'Chibi')}
+                </button>
+                <button
+                  type="button"
+                  className="cozy-btn"
+                  style={{ fontSize: 11, padding: '3px 9px' }}
+                  onClick={() => setLightboxOpen(false)}
+                >
+                  ✕ {t('关闭', 'Close')}
+                </button>
+              </div>
+            </div>
+            <div className="portrait-lightbox-body">
+              {portraitMode === 'full' ? (
+                <CrossPetPortraitImg
+                  portraitId={portraitInfo.portraitId}
+                  alt={roster.name}
+                  className="portrait-lightbox-img"
+                />
+              ) : (
+                <CrossPetImg
+                  characterId={activeCrosspetId}
+                  pose="idle"
+                  alt={roster.name}
+                  className="portrait-lightbox-img chibi"
+                />
+              )}
+            </div>
+            <div className="portrait-lightbox-footer">
+              {t(
+                '立绘来源：CrossPet (lokicorvus/crosspet · art/抽卡/UR定妆 与混元参考图) · 社区同人设定，仅限非商业展示',
+                'Art source: CrossPet (lokicorvus/crosspet · UR portraits & Hunyuan ref) · Community character designs, non-commercial use only',
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

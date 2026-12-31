@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-export const STUDIO_VERSION = '1.1.0';
+export const STUDIO_VERSION = '1.1.1';
 
 export interface StudioRuntimeRecord {
   pid: number;

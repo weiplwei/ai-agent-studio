@@ -40,6 +40,27 @@ const REQUIRED_PETS = [
   'orange_tabby',
   'penguin',
 ];
+const REQUIRED_PORTRAITS = [
+  'gpt',
+  'gpt-astra',
+  'gpt-onesie',
+  'claude',
+  'claude-saint',
+  'deepseek',
+  'deepseek-hoodie',
+  'deepseek-knit',
+  'deepseek-pajamas',
+  'deepseek-winter',
+  'gemini',
+  'gemini-magician',
+  'glm',
+  'qwen',
+  'grok',
+  'kimi',
+  'doubao',
+  'minimax',
+  'hunyuan',
+];
 for (const theme of REQUIRED_BACKDROPS) {
   const f = path.join(webDistDir, 'studio-bg', `${theme}.webp`);
   if (!fs.existsSync(f)) {
@@ -50,6 +71,12 @@ for (const pet of REQUIRED_PETS) {
   const f = path.join(webDistDir, 'sprites', 'pets', `${pet}.webp`);
   if (!fs.existsSync(f)) {
     throw new Error(`Missing required pet sprite asset in web dist: ${f}. Run \`npm run build\` first.`);
+  }
+}
+for (const portrait of REQUIRED_PORTRAITS) {
+  const f = path.join(webDistDir, 'sprites', 'portraits', `${portrait}.webp`);
+  if (!fs.existsSync(f)) {
+    throw new Error(`Missing required portrait asset in web dist: ${f}. Run \`npm run build\` first.`);
   }
 }
 

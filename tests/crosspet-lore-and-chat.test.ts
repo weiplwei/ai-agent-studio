@@ -21,6 +21,8 @@ import {
   getWorkStateLabel,
 } from '../packages/web/src/studio/i18n.js';
 import {
+  CROSSPET_PORTRAIT_IDS,
+  resolveCrossPetPortrait,
   resolveSafePoseForCharacter,
   type CrossPetPose,
 } from '../packages/web/src/studio/crosspet-sprites.js';
@@ -258,5 +260,35 @@ describe('CrossPet character lore, signature poses & pair-chat theater', () => {
     expect(enChat).not.toBeNull();
     expect(/[a-zA-Z]/.test(enChat!.turns[0].text)).toBe(true);
     expect(/[a-zA-Z]/.test(enChat!.turns[1].text)).toBe(true);
+  });
+
+  it('resolves full-body reference portraits on disk for all 27 characters/skins with exact skin art where available', () => {
+    const portraitDir = path.resolve(process.cwd(), 'packages', 'web', 'public', 'sprites', 'portraits');
+    expect(CROSSPET_PORTRAIT_IDS.size).toBe(19);
+
+    for (const id of CROSSPET_PORTRAIT_IDS) {
+      const f = path.join(portraitDir, `${id}.webp`);
+      expect(fs.existsSync(f), `missing portrait ${id}.webp`).toBe(true);
+    }
+
+    for (const id of VALID_CROSSPET_IDS) {
+      const resolved = resolveCrossPetPortrait(id);
+      const f = path.join(portraitDir, `${resolved.portraitId}.webp`);
+      expect(fs.existsSync(f), `resolved portrait ${resolved.portraitId}.webp missing for ${id}`).toBe(true);
+      expect(resolved.isExactSkin).toBe(CROSSPET_PORTRAIT_IDS.has(id));
+    }
+
+    expect(resolveCrossPetPortrait('gemini-magician')).toEqual({
+      portraitId: 'gemini-magician',
+      isExactSkin: true,
+    });
+    expect(resolveCrossPetPortrait('gemini-winter')).toEqual({
+      portraitId: 'gemini',
+      isExactSkin: false,
+    });
+    expect(resolveCrossPetPortrait('hunyuan')).toEqual({
+      portraitId: 'hunyuan',
+      isExactSkin: true,
+    });
   });
 });

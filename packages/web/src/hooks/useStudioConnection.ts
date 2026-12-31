@@ -7,7 +7,7 @@ import {
   resolveApiBase,
   sidecarAwareFetch,
 } from '../studio/api-base.js';
-import { registerMcpSpriteLoader } from '../studio/crosspet-sprites.js';
+import { registerMcpPortraitLoader, registerMcpSpriteLoader } from '../studio/crosspet-sprites.js';
 import { registerMcpStickerLoader } from '../studio/lounge-antics.js';
 import { registerMcpPetLoader } from '../studio/pet-sprites.js';
 import { registerMcpBackdropLoader } from '../studio/studio-backdrop.js';
@@ -77,7 +77,7 @@ export function useStudioConnection() {
     if (!isIframe || isNativeSidecar) return;
 
     let cancelled = false;
-    const app = new App({ name: 'AI Agent Studio', version: '1.1.0' }, {});
+    const app = new App({ name: 'AI Agent Studio', version: '1.1.1' }, {});
 
     app.ontoolresult = (result) => {
       const sc = result?.structuredContent as { snapshot?: StudioSnapshot } | undefined;
@@ -133,6 +133,13 @@ export function useStudioConnection() {
           });
           return (res?.structuredContent as { dataUrl?: string | null } | undefined)?.dataUrl ?? null;
         });
+        registerMcpPortraitLoader(async (portraitId) => {
+          const res = await app.callServerTool({
+            name: 'studio_get_portrait',
+            arguments: { portraitId },
+          });
+          return (res?.structuredContent as { dataUrl?: string | null } | undefined)?.dataUrl ?? null;
+        });
         const caps = app.getHostCapabilities();
         const canMsg = Boolean(caps?.message);
         setMcpState({
@@ -175,6 +182,7 @@ export function useStudioConnection() {
       cancelled = true;
       mcpAppRef.current = null;
       registerMcpSpriteLoader(null);
+      registerMcpPortraitLoader(null);
       registerMcpStickerLoader(null);
       registerMcpBackdropLoader(null);
       registerMcpPetLoader(null);

@@ -212,6 +212,48 @@ export function resolveCrossPetBaseUrl(): string {
   return resolveApiBase();
 }
 
+export const CROSSPET_PORTRAIT_IDS: ReadonlySet<string> = new Set([
+  'gpt',
+  'gpt-astra',
+  'gpt-onesie',
+  'claude',
+  'claude-saint',
+  'deepseek',
+  'deepseek-hoodie',
+  'deepseek-knit',
+  'deepseek-pajamas',
+  'deepseek-winter',
+  'gemini',
+  'gemini-magician',
+  'glm',
+  'qwen',
+  'grok',
+  'kimi',
+  'doubao',
+  'minimax',
+  'hunyuan',
+]);
+
+export function resolveCrossPetPortrait(characterId?: CrossPetCharacterId): {
+  portraitId: string;
+  isExactSkin: boolean;
+} {
+  const id = characterId ?? 'doubao';
+  if (CROSSPET_PORTRAIT_IDS.has(id)) {
+    return { portraitId: id, isExactSkin: true };
+  }
+  const baseId = id.split('-')[0] || 'doubao';
+  if (CROSSPET_PORTRAIT_IDS.has(baseId)) {
+    return { portraitId: baseId, isExactSkin: false };
+  }
+  return { portraitId: 'doubao', isExactSkin: false };
+}
+
+export function getCrossPetPortraitUrl(portraitId: string): string {
+  const base = resolveCrossPetBaseUrl();
+  return `${base}/sprites/portraits/${portraitId}.webp`;
+}
+
 export function getCrossPetSpriteUrl(characterId: CrossPetCharacterId, pose: CrossPetPose): string {
   const base = resolveCrossPetBaseUrl();
   return `${base}/sprites/crosspet/${characterId}/${pose}.webp`;
@@ -274,7 +316,34 @@ const retriedMcp = new Set<string>();
 const mcpDataUrlCache = new Map<string, string>();
 
 type McpSpriteLoader = (characterId: string, pose: string) => Promise<string | null>;
+type McpPortraitLoader = (portraitId: string) => Promise<string | null>;
 let mcpSpriteLoader: McpSpriteLoader | null = null;
+let mcpPortraitLoader: McpPortraitLoader | null = null;
+const mcpPortraitDataUrlCache = new Map<string, string>();
+
+export function registerMcpPortraitLoader(loader: McpPortraitLoader | null): void {
+  mcpPortraitLoader = loader;
+}
+
+export async function loadCrossPetPortraitViaMcp(portraitId: string): Promise<string | null> {
+  const cached = mcpPortraitDataUrlCache.get(portraitId);
+  if (cached) return cached;
+  if (!mcpPortraitLoader) return null;
+  try {
+    const dataUrl = await mcpPortraitLoader(portraitId);
+    if (dataUrl) {
+      if (mcpPortraitDataUrlCache.size > 32) {
+        const firstKey = mcpPortraitDataUrlCache.keys().next().value;
+        if (firstKey) mcpPortraitDataUrlCache.delete(firstKey);
+      }
+      mcpPortraitDataUrlCache.set(portraitId, dataUrl);
+      return dataUrl;
+    }
+  } catch {
+    // ignore MCP portrait load failure
+  }
+  return null;
+}
 
 export function clearMissingSpriteCache(): void {
   for (const [key, status] of fallbackStatus.entries()) {
