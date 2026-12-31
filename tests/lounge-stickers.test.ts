@@ -137,8 +137,11 @@ describe('Local lounge sticker matcher & HTTP endpoints', () => {
 
     booted.engine.updateSettings({ loungeStickerDir: stickerDir });
     const baseUrl = `http://127.0.0.1:${booted.serverHandle.port}`;
+    const authHeaders = { 'X-Sidecar-Token': booted.apiToken };
 
-    const listRes = await fetch(`${baseUrl}/api/lounge-stickers`);
+    expect((await fetch(`${baseUrl}/api/lounge-stickers`)).status).toBe(403);
+
+    const listRes = await fetch(`${baseUrl}/api/lounge-stickers`, { headers: authHeaders });
     expect(listRes.status).toBe(200);
     const listJson = (await listRes.json()) as { ok: boolean; exists: boolean; files: unknown[] };
     expect(listJson.ok).toBe(true);
@@ -147,6 +150,7 @@ describe('Local lounge sticker matcher & HTTP endpoints', () => {
 
     const matchRes = await fetch(
       `${baseUrl}/api/lounge-stickers/match?action=whip&supervisor=deepseek&target=gpt`,
+      { headers: authHeaders },
     );
     expect(matchRes.status).toBe(200);
     const matchJson = (await matchRes.json()) as {
@@ -156,13 +160,20 @@ describe('Local lounge sticker matcher & HTTP endpoints', () => {
     expect(matchJson.matched?.name).toBe('大肥鱼鞭策gpt.gif');
     expect(matchJson.matched?.isAnimated).toBe(true);
 
-    const fileRes = await fetch(`${baseUrl}${matchJson.matched!.url}`);
+    // Unauthenticated file fetch returns 403; query token succeeds
+    expect((await fetch(`${baseUrl}${matchJson.matched!.url}`)).status).toBe(403);
+
+    const fileRes = await fetch(
+      `${baseUrl}${matchJson.matched!.url}&token=${encodeURIComponent(booted.apiToken)}`,
+    );
     expect(fileRes.status).toBe(200);
     expect(fileRes.headers.get('content-type')).toBe('image/gif');
     const text = await fileRes.text();
     expect(text).toBe('fake-bytes:大肥鱼鞭策gpt.gif');
 
-    const badRes = await fetch(`${baseUrl}/api/lounge-stickers/file?name=${encodeURIComponent('../secret.txt')}`);
+    const badRes = await fetch(
+      `${baseUrl}/api/lounge-stickers/file?name=${encodeURIComponent('../secret.txt')}&token=${encodeURIComponent(booted.apiToken)}`,
+    );
     expect(badRes.status).toBe(404);
   });
 });

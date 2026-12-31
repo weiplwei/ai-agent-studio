@@ -129,6 +129,24 @@ export class StudioEngine {
       this.store.saveProjects(this.live.projects, this.live.activeProjectId);
     }
 
+    for (const warning of loaded.recoveryWarnings ?? []) {
+      console.warn(`[ai-agent-studio] ${warning}`);
+      const warnEntry: TimelineEntry = {
+        id: `warn-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+        timestamp: new Date().toISOString(),
+        type: 'state.unknown',
+        projectId: this.live.activeProjectId,
+        agentId: null,
+        agentName: 'Studio Storage',
+        department: null,
+        summary: warning,
+        severity: 'warning',
+        isDemo: false,
+      };
+      this.live.timeline.push(warnEntry);
+      this.seenHistoryIds.add(warnEntry.id);
+    }
+
     this.demo = this.createEmptyDemoContainer();
   }
 
@@ -1410,6 +1428,7 @@ export class StudioEngine {
       capabilities: this.capabilities,
       celebrationTrigger: container.celebrationTrigger,
       funStats: container.funStats,
+      dataDir: this.store.getDataDir(),
     };
   }
 

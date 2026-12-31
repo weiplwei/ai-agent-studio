@@ -14,12 +14,13 @@ export function isPrivateReasoningKey(key: string): boolean {
   return PRIVATE_REASONING_KEYS.has(key.toLowerCase());
 }
 
-const SENSITIVE_KEY_PATTERN = /(token|secret|password|passwd|api[_-]?key|csrf|authorization|cookie|credential|private[_-]?key)/i;
+const SENSITIVE_KEY_PATTERN = /(token|secret|password|passwd|api[_-]?key|csrf|authorization|cookie|credential|private[_-]?key(?:[_-]?id)?|client[_-]?secret)/i;
 
 const SECRET_TEXT_PATTERNS: Array<[RegExp, string]> = [
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, '[REDACTED_PRIVATE_KEY]'],
   [/\bBearer\s+[A-Za-z0-9\-._~+/]+=*/gi, 'Bearer [REDACTED]'],
   [/\bBasic\s+[A-Za-z0-9+/=]{12,}/gi, 'Basic [REDACTED]'],
+  [/\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}\b/g, '[REDACTED_STRIPE_KEY]'],
   [/\bsk-[A-Za-z0-9\-_]{16,}\b/g, 'sk-[REDACTED]'],
   [/\bAIza[0-9A-Za-z\-_]{20,}\b/g, 'AIza[REDACTED]'],
   [/\bgh[pousr]_[A-Za-z0-9]{20,}\b/g, 'gh_[REDACTED]'],
@@ -32,6 +33,8 @@ const SECRET_TEXT_PATTERNS: Array<[RegExp, string]> = [
   [/\b(?:npm|hf)_[A-Za-z0-9]{16,}\b/g, '[REDACTED_TOKEN]'],
   [/(x-antigravity-csrf-token["']?\s*[:=]\s*["']?)([^\s"',}]+)/gi, '$1[REDACTED]'],
   [/(x-codeium-csrf-token["']?\s*[:=]\s*["']?)([^\s"',}]+)/gi, '$1[REDACTED]'],
+  [/("?private_key_id"?\s*[:=]\s*"?)([A-Za-z0-9_-]{16,})("?)/gi, '$1[REDACTED]$3'],
+  [/\b([A-Z][A-Z0-9_]{1,40}_(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL)\s*=\s*["']?)([^\s"'#]+)/g, '$1[REDACTED]'],
   [/((?:password|passwd|secret|api_key|apikey|access_token|auth_token|token)["']?\s*[:=]\s*["']?)([^\s"',}&]+)/gi, '$1[REDACTED]'],
 ];
 

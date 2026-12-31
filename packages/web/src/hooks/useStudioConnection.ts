@@ -77,7 +77,7 @@ export function useStudioConnection() {
     if (!isIframe || isNativeSidecar) return;
 
     let cancelled = false;
-    const app = new App({ name: 'AI Agent Studio', version: '1.1.1' }, {});
+    const app = new App({ name: 'AI Agent Studio', version: '1.1.2' }, {});
 
     app.ontoolresult = (result) => {
       const sc = result?.structuredContent as { snapshot?: StudioSnapshot } | undefined;
@@ -290,7 +290,10 @@ export function useStudioConnection() {
       }
 
       const wsProto = proto === 'https:' ? 'wss:' : 'ws:';
-      const wsUrl = `${wsProto}//${window.location.host}/ws`;
+      const bootToken = getBootGlobals().token?.trim() || '';
+      const wsUrl = bootToken
+        ? `${wsProto}//${window.location.host}/ws?token=${encodeURIComponent(bootToken)}`
+        : `${wsProto}//${window.location.host}/ws`;
       try {
         const ws = new WebSocket(wsUrl);
         wsRef.current = ws;

@@ -31,6 +31,7 @@ cd ai-agent-studio
 
 - **双场景与四区浮岛**：支持 **2.5D 等距视角**（2.7K 手绘背景 / 经典矢量主题）与 **星愿浮岛**（`4F` 天台、`3F–1F` 主楼、`B1` 潮玩会所、`B2` 星梦宿舍），昼夜光照与四种天气随心切换，零角色克隆。
 - **真实数据驱动 & 零额外消耗**：只读监听 `transcript.jsonl`、生命周期 `hooks.json` 与可选 `ConversationService`；所有渲染、寻路、脉冲协作连线与统计均在本地完成，绝不伪造进度、状态或 Token。
+- **安全与数据可靠性加固 (v1.1.2)**：全部 `/api/*`、Hook 与 WebSocket 强制 256-bit 本地令牌鉴权，严格收紧 CORS（移除 `*.googleusercontent.com` 与通配 `localhost:*`），`/healthz` 无令牌仅返回最小健康状态，SSE 限制连接上限；插件用户数据自动迁移至 `~/.gemini/antigravity/studio-data` 并保留 `.bak` 自动回滚与 `.corrupt` 现场；Windows `git` 改用绝对路径解析并禁用 textconv，脱敏规则补齐 Stripe/`private_key_id`/`.env` 密钥格式。
 - **CrossPet 立绘、人设与 8 只可拖拽萌宠 (v1.1.1)**：同步 [lokicorvus/crosspet](https://github.com/lokicorvus/crosspet) 全部 **27 套 Q 版立绘**与 **19 张高清全身立绘**（员工详情支持原版立绘 / Q版切换与高清放大灯箱），内置 11 位常驻 AI 员工完整人设、6 套改性格皮肤口吻、13 个招牌摸鱼动作、55 对双人闲聊小剧场与 8 只高清萌宠，支持拖拽跨房跨楼层放置与 **12 枚**跨端纪念章（持久化至 `data/fun-stats.json`）。
 - **中英文一键切换、极简规则 & 宿主守护加固 (v1.1.1)**：顶栏一键切换 **简体中文 / English**（覆盖全界面、画布、角色人设及 4,590+ 条原版英文台词与双人闲聊）；常驻插件规则精简至 ~70 tok；补全 `parentPid` 宿主退出守护与旧版 `host-bound` 服务鉴权交接，随 Antigravity 关闭自动退出并在升级后平滑切换新版本。
 - **常驻节能与效率工具**：无本地操作 5 秒自动降频至 `15 FPS`，隐藏标签页自动暂停渲染与轮询；支持真实父子智能体协作脉冲连线、活跃员工一键定位、快捷键与 PNG 合影导出。

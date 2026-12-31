@@ -378,6 +378,7 @@ export interface StudioSnapshot {
   capabilities: StudioCapabilities;
   celebrationTrigger: number;
   funStats?: StudioFunStats;
+  dataDir?: string;
 }
 
 export type StudioEventType =

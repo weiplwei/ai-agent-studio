@@ -20,7 +20,20 @@ const USER_TAG = (() => {
   }
 })();
 const LOCK_PATH = path.join(os.tmpdir(), `ai-agent-studio-autostart-${USER_TAG}-${HOOK_PORT}.lock`);
+const RUNTIME_META_PATH = path.join(os.tmpdir(), `ai-agent-studio-runtime-${USER_TAG}-${HOOK_PORT}.json`);
 const AUTOSTART_EVENTS = new Set(['SessionStart', 'PreInvocation', 'PreToolUse']);
+
+function readLocalApiToken() {
+  const envTok = (process.env.STUDIO_API_TOKEN || process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN || '').trim();
+  if (envTok) return envTok;
+  try {
+    if (!fs.existsSync(RUNTIME_META_PATH)) return '';
+    const parsed = JSON.parse(fs.readFileSync(RUNTIME_META_PATH, 'utf8'));
+    return typeof parsed?.apiToken === 'string' ? parsed.apiToken.trim() : '';
+  } catch {
+    return '';
+  }
+}
 
 function resolveServerEntry() {
   const candidates = [];
@@ -131,11 +144,15 @@ async function main() {
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 650);
+  const timer = setTimeout(() => controller.abort(), 300);
   try {
+    const apiToken = readLocalApiToken();
     const resp = await fetch(STUDIO_HOOK_URL, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(apiToken ? { 'X-Sidecar-Token': apiToken } : {}),
+      },
       body: raw,
       signal: controller.signal,
     });

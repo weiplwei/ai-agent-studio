@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-export const STUDIO_VERSION = '1.1.1';
+export const STUDIO_VERSION = '1.1.2';
 
 export interface StudioRuntimeRecord {
   pid: number;
@@ -11,6 +11,7 @@ export interface StudioRuntimeRecord {
   version: string;
   hostBound: boolean;
   webDistDir: string;
+  apiToken: string;
   shutdownSecret: string;
   startedAt: string;
 }
@@ -29,6 +30,10 @@ export function getRuntimeMetaPath(port: number): string {
 
 export function createShutdownSecret(): string {
   return crypto.randomBytes(24).toString('hex');
+}
+
+export function createApiToken(): string {
+  return crypto.randomBytes(32).toString('hex');
 }
 
 export function writeRuntimeRecord(record: StudioRuntimeRecord): void {
@@ -55,8 +60,8 @@ export function readRuntimeRecord(port: number): StudioRuntimeRecord | null {
       typeof parsed.pid === 'number' &&
       typeof parsed.port === 'number' &&
       typeof parsed.version === 'string' &&
-      typeof parsed.shutdownSecret === 'string' &&
-      parsed.shutdownSecret.length >= 16
+      ((typeof parsed.shutdownSecret === 'string' && parsed.shutdownSecret.length >= 16) ||
+        (typeof parsed.apiToken === 'string' && parsed.apiToken.length >= 16))
     ) {
       return {
         pid: parsed.pid,
@@ -64,7 +69,8 @@ export function readRuntimeRecord(port: number): StudioRuntimeRecord | null {
         version: parsed.version,
         hostBound: Boolean(parsed.hostBound),
         webDistDir: typeof parsed.webDistDir === 'string' ? parsed.webDistDir : '',
-        shutdownSecret: parsed.shutdownSecret,
+        apiToken: typeof parsed.apiToken === 'string' ? parsed.apiToken : '',
+        shutdownSecret: typeof parsed.shutdownSecret === 'string' ? parsed.shutdownSecret : '',
         startedAt: typeof parsed.startedAt === 'string' ? parsed.startedAt : '',
       };
     }
@@ -74,9 +80,10 @@ export function readRuntimeRecord(port: number): StudioRuntimeRecord | null {
   return null;
 }
 
-export function removeRuntimeRecordIfOwned(port: number, secret: string): void {
+export function removeRuntimeRecordIfOwned(port: number, ownerToken: string): void {
   const current = readRuntimeRecord(port);
-  if (!current || current.shutdownSecret !== secret) return;
+  if (!current) return;
+  if (current.shutdownSecret !== ownerToken && current.apiToken !== ownerToken) return;
   try {
     fs.rmSync(getRuntimeMetaPath(port), { force: true });
   } catch {
@@ -97,12 +104,20 @@ export interface HealthProbeInfo {
   pid?: number;
 }
 
-export async function probeStudioHealth(host: string, port: number, timeoutMs = 800): Promise<HealthProbeInfo | null> {
+export async function probeStudioHealth(
+  host: string,
+  port: number,
+  timeoutMs = 800,
+  authHeaders?: Record<string, string>,
+): Promise<HealthProbeInfo | null> {
   const probeHost = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const resp = await fetch(`http://${probeHost}:${port}/api/health`, { signal: controller.signal });
+    const resp = await fetch(`http://${probeHost}:${port}/api/health`, {
+      headers: authHeaders,
+      signal: controller.signal,
+    });
     if (!resp.ok) return null;
     const json = (await resp.json()) as HealthProbeInfo;
     return json && json.ok ? json : null;
@@ -126,14 +141,21 @@ export async function handoffStaleHostBoundServer(opts: {
   waitMs?: number;
 }): Promise<'reusable' | 'handed_off' | 'unreachable'> {
   const probeHost = opts.host === '0.0.0.0' || opts.host === '::' ? '127.0.0.1' : opts.host;
-  const health = await probeStudioHealth(probeHost, opts.port);
+  const record = readRuntimeRecord(opts.port);
+  const authHeaders: Record<string, string> | undefined = record?.apiToken
+    ? { 'X-Sidecar-Token': record.apiToken }
+    : record?.shutdownSecret
+      ? { 'X-Studio-Shutdown-Secret': record.shutdownSecret }
+      : undefined;
+  const health = await probeStudioHealth(probeHost, opts.port, 800, authHeaders);
   if (!health) return 'unreachable';
 
+  const runningWebDir = health.webDistDir || record?.webDistDir || '';
   const sameVersion = health.version === opts.expectedVersion;
   const sameWebDir =
-    !health.webDistDir ||
+    !runningWebDir ||
     !opts.expectedWebDistDir ||
-    normalizeDir(health.webDistDir) === normalizeDir(opts.expectedWebDistDir);
+    normalizeDir(runningWebDir) === normalizeDir(opts.expectedWebDistDir);
 
   // If the running server is already up-to-date (or is a user-started standalone instance), reuse it
   if (!health.hostBound || (sameVersion && sameWebDir)) {
@@ -141,7 +163,6 @@ export async function handoffStaleHostBoundServer(opts: {
   }
 
   // Ask the stale host-bound instance to shut down gracefully using its local 0600 runtime secret
-  const record = readRuntimeRecord(opts.port);
   if (record?.hostBound && record.shutdownSecret) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 1200);

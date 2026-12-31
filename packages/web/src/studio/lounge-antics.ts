@@ -578,7 +578,7 @@ export async function resolveLoungeStickerMedia(
       if (data.matched?.url) {
         const prefix = url.startsWith(fallbackOrigin) ? fallbackOrigin : base;
         let mediaUrl = `${prefix}${data.matched.url}`;
-        if (prefix !== '' && bootToken) {
+        if (bootToken) {
           mediaUrl += `${mediaUrl.includes('?') ? '&' : '?'}token=${encodeURIComponent(bootToken)}`;
         }
         return {

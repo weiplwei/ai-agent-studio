@@ -15,6 +15,7 @@ import {
   handoffStaleHostBoundServer,
   HostLivenessGuard,
   matchLoungeSticker,
+  readRuntimeRecord,
   STUDIO_VERSION,
 } from '@studio/server';
 
@@ -318,6 +319,18 @@ async function ensureEmbeddedServerStarted(): Promise<void> {
   }
 }
 
+function resolveStudioApiToken(): string {
+  if (embeddedServer?.apiToken) return embeddedServer.apiToken;
+  try {
+    const port = Number(new URL(STUDIO_HTTP_URL).port) || 4318;
+    const record = readRuntimeRecord(port);
+    if (record?.apiToken) return record.apiToken;
+  } catch {
+    // ignore URL/read errors
+  }
+  return process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN?.trim() || '';
+}
+
 async function fetchStudioState(): Promise<{ ok: boolean; snapshot?: StudioSnapshot; error?: string }> {
   if (embeddedServer) {
     return { ok: true, snapshot: embeddedServer.engine.getSnapshot() };
@@ -326,7 +339,11 @@ async function fetchStudioState(): Promise<{ ok: boolean; snapshot?: StudioSnaps
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 1500);
   try {
-    const resp = await fetch(`${STUDIO_HTTP_URL}/api/state`, { signal: controller.signal });
+    const apiToken = resolveStudioApiToken();
+    const resp = await fetch(`${STUDIO_HTTP_URL}/api/state`, {
+      headers: apiToken ? { 'X-Sidecar-Token': apiToken } : undefined,
+      signal: controller.signal,
+    });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const snapshot = (await resp.json()) as StudioSnapshot;
     return { ok: true, snapshot };
@@ -703,9 +720,9 @@ async function main(): Promise<void> {
         };
       }
       try {
-        const sidecarToken = process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN?.trim();
+        const apiToken = resolveStudioApiToken();
         const resp = await fetch(`${STUDIO_HTTP_URL}${reqPath}`, {
-          headers: sidecarToken ? { 'X-Sidecar-Token': sidecarToken } : undefined,
+          headers: apiToken ? { 'X-Sidecar-Token': apiToken } : undefined,
         });
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) {
@@ -738,12 +755,12 @@ async function main(): Promise<void> {
         };
       }
       try {
-        const sidecarToken = process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN?.trim();
+        const apiToken = resolveStudioApiToken();
         const resp = await fetch(`${STUDIO_HTTP_URL}${reqPath}`, {
           method,
           headers: {
             'Content-Type': 'application/json',
-            ...(sidecarToken ? { 'X-Sidecar-Token': sidecarToken } : {}),
+            ...(apiToken ? { 'X-Sidecar-Token': apiToken } : {}),
           },
           body: args.body !== undefined ? JSON.stringify(args.body) : undefined,
         });

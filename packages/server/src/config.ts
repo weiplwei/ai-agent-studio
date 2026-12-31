@@ -85,6 +85,68 @@ function isLoopbackBindHost(host: string): boolean {
   return lower === '127.0.0.1' || lower === 'localhost' || lower === '::1' || lower === '[::1]';
 }
 
+export function isSourceRepoRoot(rootDir: string): boolean {
+  return fs.existsSync(path.join(rootDir, 'packages', 'server', 'package.json'));
+}
+
+export function resolveDefaultDataDir(
+  rootDir = resolveRootDir(),
+  homeDir = os.homedir(),
+): string {
+  if (isSourceRepoRoot(rootDir)) {
+    return path.join(rootDir, 'data');
+  }
+  return path.join(homeDir, '.gemini', 'antigravity', 'studio-data');
+}
+
+const MIGRATABLE_DATA_FILES = [
+  'projects.json',
+  'roster.json',
+  'tasks.json',
+  'settings.json',
+  'model-routing.json',
+  'fun-stats.json',
+  'history.jsonl',
+];
+
+/**
+ * One-time non-destructive migration when upgrading from plugin-local `<pluginRoot>/data`
+ * to user-level `~/.gemini/antigravity/studio-data`. Existing files in targetDir are never overwritten.
+ */
+export function migrateLegacyDataDirIfNeeded(legacyDir: string, targetDir: string): boolean {
+  try {
+    if (path.resolve(legacyDir).toLowerCase() === path.resolve(targetDir).toLowerCase()) {
+      return false;
+    }
+    if (!fs.existsSync(legacyDir) || !fs.statSync(legacyDir).isDirectory()) {
+      return false;
+    }
+    const legacyEntries = MIGRATABLE_DATA_FILES.filter((name) =>
+      fs.existsSync(path.join(legacyDir, name)),
+    );
+    if (legacyEntries.length === 0) return false;
+
+    const targetHasCoreData = ['roster.json', 'projects.json', 'settings.json', 'fun-stats.json'].some(
+      (name) => fs.existsSync(path.join(targetDir, name)),
+    );
+    if (targetHasCoreData) return false;
+
+    fs.mkdirSync(targetDir, { recursive: true });
+    let copied = 0;
+    for (const name of legacyEntries) {
+      const src = path.join(legacyDir, name);
+      const dest = path.join(targetDir, name);
+      if (!fs.existsSync(dest)) {
+        fs.copyFileSync(src, dest);
+        copied += 1;
+      }
+    }
+    return copied > 0;
+  } catch {
+    return false;
+  }
+}
+
 export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig {
   const rootDir = resolveRootDir();
   const studioJson = readJsonSafe<Record<string, unknown>>(path.join(rootDir, 'config', 'studio.default.json')) ?? {};
@@ -112,10 +174,15 @@ export function loadConfig(overrides: Partial<ServerConfig> = {}): ServerConfig 
     host = '127.0.0.1';
   }
 
+  const resolvedDataDir = overrides.dataDir ?? envDataDir ?? resolveDefaultDataDir(rootDir);
+  if (!overrides.dataDir && !envDataDir && !isSourceRepoRoot(rootDir)) {
+    migrateLegacyDataDirIfNeeded(path.join(rootDir, 'data'), resolvedDataDir);
+  }
+
   const cfg: ServerConfig = {
     host,
     port: overrides.port ?? (Number.isFinite(envPort) ? envPort! : typeof studioJson.port === 'number' ? studioJson.port : 4318),
-    dataDir: overrides.dataDir ?? envDataDir ?? path.join(rootDir, 'data'),
+    dataDir: resolvedDataDir,
     antigravityBrainDir: overrides.antigravityBrainDir ?? envBrainDir ?? configuredBrainDir,
     maxVisibleAgents: overrides.maxVisibleAgents ?? (typeof studioJson.maxVisibleAgents === 'number' ? studioJson.maxVisibleAgents : 18),
     maxConcurrency: overrides.maxConcurrency ?? (typeof studioJson.maxConcurrency === 'number' ? studioJson.maxConcurrency : 4),

@@ -93,4 +93,55 @@ describe('redactor & privacy boundary', () => {
     expect(cleaned).toContain('https://alice:[REDACTED]@github.com/org/repo.git');
     expect(cleaned).toContain('[REDACTED_TOKEN]');
   });
+
+  it('redacts Stripe underscore keys, service-account private_key_id, and generic .env secret lines', () => {
+    const fakeStripeSk = ['sk', 'live', '51AbCdEfGhIjKlMnOpQrStUvWx'].join('_');
+    const fakeStripeRk = ['rk', 'live', '99ZzYyXxWwVvUuTtSsRrQqPp'].join('_');
+    const cases: Array<{ name: string; input: string; secret: string }> = [
+      {
+        name: 'Stripe sk_live_',
+        input: `stripe key ${fakeStripeSk}`,
+        secret: '51AbCdEfGhIjKlMnOpQrStUvWx',
+      },
+      {
+        name: 'Stripe rk_live_',
+        input: `restricted ${fakeStripeRk}`,
+        secret: '99ZzYyXxWwVvUuTtSsRrQqPp',
+      },
+      {
+        name: 'GCP private_key_id JSON',
+        input: '{"type":"service_account","private_key_id":"a1b2c3d4e5f67890abcdef1234567890"}',
+        secret: 'a1b2c3d4e5f67890abcdef1234567890',
+      },
+      {
+        name: 'Generic .env KEY line',
+        input: 'MY_CUSTOM_KEY=super-secret-env-value-42',
+        secret: 'super-secret-env-value-42',
+      },
+      {
+        name: 'Generic .env SECRET line',
+        input: 'WEBHOOK_SIGNING_SECRET="whsec_verysecret987654"',
+        secret: 'whsec_verysecret987654',
+      },
+      {
+        name: 'Generic .env TOKEN line',
+        input: 'DISCORD_BOT_TOKEN=mfa.secret_bot_token_value',
+        secret: 'mfa.secret_bot_token_value',
+      },
+    ];
+
+    for (const c of cases) {
+      const out = redactText(c.input, 1000);
+      expect(out, `failed to redact ${c.name}`).not.toContain(c.secret);
+    }
+
+    const sanitized = sanitizeRecord({
+      private_key_id: 'abc1234567890abcdef',
+      client_secret: 'my-oauth-secret',
+      normalField: 'ok',
+    }) as Record<string, unknown>;
+    expect(sanitized.private_key_id).toBe('[REDACTED]');
+    expect(sanitized.client_secret).toBe('[REDACTED]');
+    expect(sanitized.normalField).toBe('ok');
+  });
 });

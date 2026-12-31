@@ -27,6 +27,7 @@ export interface PersistedStudioData {
   modelRouting: ModelRoutingPolicy;
   timeline: TimelineEntry[];
   funStats: StudioFunStats;
+  recoveryWarnings: string[];
 }
 
 const HISTORY_COMPACT_MAX_BYTES = 2 * 1024 * 1024;
@@ -39,6 +40,10 @@ export class JsonStore {
   constructor(dataDir: string) {
     this.dataDir = dataDir;
     fs.mkdirSync(this.dataDir, { recursive: true });
+  }
+
+  getDataDir(): string {
+    return this.dataDir;
   }
 
   private renameAtomicWithRetry(tmp: string, target: string): void {
@@ -100,14 +105,47 @@ export class JsonStore {
     return path.join(this.dataDir, name);
   }
 
-  private readJson<T>(name: string, fallback: T): T {
+  private readJson<T>(name: string, fallback: T, warnings?: string[]): T {
     const target = this.filePath(name);
+    if (!fs.existsSync(target)) return fallback;
     try {
-      if (!fs.existsSync(target)) return fallback;
       const raw = fs.readFileSync(target, 'utf8');
       if (!raw.trim()) return fallback;
       return JSON.parse(raw) as T;
     } catch {
+      const ext = path.extname(name) || '.json';
+      const stem = path.basename(name, ext);
+      const corruptName = `${stem}.corrupt-${Date.now()}${ext}`;
+      const corruptPath = this.filePath(corruptName);
+      try {
+        fs.renameSync(target, corruptPath);
+      } catch {
+        try {
+          fs.copyFileSync(target, corruptPath);
+        } catch {
+          // best-effort preserve corrupt file
+        }
+      }
+
+      const bakPath = `${target}.bak`;
+      if (fs.existsSync(bakPath)) {
+        try {
+          const bakRaw = fs.readFileSync(bakPath, 'utf8');
+          if (bakRaw.trim()) {
+            const restored = JSON.parse(bakRaw) as T;
+            warnings?.push(
+              `检测到 ${name} 损坏，已备份原文件至 ${corruptName} 并从 ${name}.bak 自动恢复。`,
+            );
+            return restored;
+          }
+        } catch {
+          // .bak also unreadable; fall back to default
+        }
+      }
+
+      warnings?.push(
+        `检测到 ${name} 损坏，已保留原文件至 ${corruptName} 并临时回退默认配置。`,
+      );
       return fallback;
     }
   }
@@ -115,32 +153,52 @@ export class JsonStore {
   private writeJsonAtomic(name: string, value: unknown): void {
     fs.mkdirSync(this.dataDir, { recursive: true });
     const target = this.filePath(name);
+    if (fs.existsSync(target)) {
+      const bakPath = `${target}.bak`;
+      const bakTmp = `${bakPath}.${process.pid}.${Date.now()}.tmp`;
+      try {
+        const prev = fs.readFileSync(target, 'utf8');
+        if (prev.trim()) {
+          JSON.parse(prev);
+          fs.writeFileSync(bakTmp, prev, 'utf8');
+          this.renameAtomicWithRetry(bakTmp, bakPath);
+        }
+      } catch {
+        try {
+          fs.unlinkSync(bakTmp);
+        } catch {
+          // ignore backup failure — never block primary save
+        }
+      }
+    }
     const tmp = `${target}.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(sanitizeRecord(value), null, 2), 'utf8');
     this.renameAtomicWithRetry(tmp, target);
   }
 
   loadAll(defaultSettings: StudioSettings, defaultRouting: ModelRoutingPolicy): PersistedStudioData {
+    const recoveryWarnings: string[] = [];
     const projectsRaw = this.readJson<Partial<{ projects: ProjectRecord[]; activeProjectId: string | null }>>(
       'projects.json',
       { projects: [], activeProjectId: null },
+      recoveryWarnings,
     );
     const projectsState = {
       projects: Array.isArray(projectsRaw?.projects) ? projectsRaw.projects : [],
       activeProjectId: typeof projectsRaw?.activeProjectId === 'string' ? projectsRaw.activeProjectId : null,
     };
-    const rosterRaw = this.readJson<unknown>('roster.json', createDefaultRoster());
+    const rosterRaw = this.readJson<unknown>('roster.json', createDefaultRoster(), recoveryWarnings);
     const roster = Array.isArray(rosterRaw) ? (rosterRaw as RosterEmployee[]) : createDefaultRoster();
-    const tasksRaw = this.readJson<unknown>('tasks.json', []);
+    const tasksRaw = this.readJson<unknown>('tasks.json', [], recoveryWarnings);
     const tasks = Array.isArray(tasksRaw) ? (tasksRaw as StudioTask[]) : [];
-    const settingsRaw = this.readJson<unknown>('settings.json', {});
+    const settingsRaw = this.readJson<unknown>('settings.json', {}, recoveryWarnings);
     const settings = {
       ...defaultSettings,
       ...(settingsRaw && typeof settingsRaw === 'object' && !Array.isArray(settingsRaw)
         ? (settingsRaw as Partial<StudioSettings>)
         : {}),
     };
-    const routingRaw = this.readJson<unknown>('model-routing.json', {});
+    const routingRaw = this.readJson<unknown>('model-routing.json', {}, recoveryWarnings);
     const routingPartial =
       routingRaw && typeof routingRaw === 'object' && !Array.isArray(routingRaw)
         ? (routingRaw as Partial<ModelRoutingPolicy>)
@@ -161,7 +219,7 @@ export class JsonStore {
     };
     const timeline = this.readHistory(400);
     this.compactHistoryIfNeeded();
-    const funStatsRaw = this.readJson<unknown>('fun-stats.json', {});
+    const funStatsRaw = this.readJson<unknown>('fun-stats.json', {}, recoveryWarnings);
     const funStats = mergeFunStats(createDefaultFunStats(), funStatsRaw);
 
     const defaultRoster = createDefaultRoster();
@@ -226,6 +284,7 @@ export class JsonStore {
       modelRouting,
       timeline: timeline.filter((t) => !t.isDemo),
       funStats,
+      recoveryWarnings,
     };
   }
 

@@ -35,15 +35,42 @@ describe('HTTP + WebSocket Server Integration', () => {
     });
 
     const baseUrl = `http://127.0.0.1:${booted.serverHandle.port}`;
+    const authHeaders = { 'X-Sidecar-Token': booted.apiToken };
+    expect(booted.apiToken.length).toBeGreaterThanOrEqual(32);
 
-    // Health check
+    // Unauthenticated health check returns minimal payload without leaking pid/webDistDir/capabilities
     const healthRes = await fetch(`${baseUrl}/api/health`);
     expect(healthRes.status).toBe(200);
-    const health = (await healthRes.json()) as { ok: boolean };
+    const health = (await healthRes.json()) as Record<string, unknown>;
     expect(health.ok).toBe(true);
+    expect(health.pid).toBeUndefined();
+    expect(health.webDistDir).toBeUndefined();
+    expect(health.capabilities).toBeUndefined();
 
-    // Connect WebSocket and receive initial snapshot
-    const ws = new WebSocket(`ws://127.0.0.1:${booted.serverHandle.port}/ws`);
+    // Authenticated health check returns full details
+    const authedHealth = (await (
+      await fetch(`${baseUrl}/api/health`, { headers: authHeaders })
+    ).json()) as Record<string, unknown>;
+    expect(authedHealth.ok).toBe(true);
+    expect(typeof authedHealth.pid).toBe('number');
+    expect(typeof authedHealth.dataDir).toBe('string');
+
+    // Missing token on /api/state or /api/hooks/event must be rejected with 403 even without Origin
+    expect((await fetch(`${baseUrl}/api/state`)).status).toBe(403);
+    expect(
+      (
+        await fetch(`${baseUrl}/api/hooks/event`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ conversationId: 'unauth', hookEventName: 'SessionStart' }),
+        })
+      ).status,
+    ).toBe(403);
+
+    // Connect WebSocket with token and receive initial snapshot
+    const ws = new WebSocket(
+      `ws://127.0.0.1:${booted.serverHandle.port}/ws?token=${encodeURIComponent(booted.apiToken)}`,
+    );
     const messages: unknown[] = [];
     await new Promise<void>((resolve, reject) => {
       ws.on('message', (buf) => {
@@ -57,7 +84,7 @@ describe('HTTP + WebSocket Server Integration', () => {
     // Post hook event with a fake secret inside command args -> verify redaction
     const hookResp = await fetch(`${baseUrl}/api/hooks/event`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...authHeaders },
       body: JSON.stringify({
         conversationId: 'int-conv-1',
         hookEventName: 'PreToolUse',
@@ -75,7 +102,7 @@ describe('HTTP + WebSocket Server Integration', () => {
     // Wait briefly for debounced WS broadcast
     await new Promise((r) => setTimeout(r, 150));
 
-    const exportRes = await fetch(`${baseUrl}/api/export`);
+    const exportRes = await fetch(`${baseUrl}/api/export`, { headers: authHeaders });
     expect(exportRes.status).toBe(200);
     const exportText = await exportRes.text();
     expect(exportText).not.toContain('super-secret-jwt-value-12345');
@@ -83,11 +110,14 @@ describe('HTTP + WebSocket Server Integration', () => {
     // Standalone mode must refuse direct task dispatch honestly with HTTP 501
     const taskRes = await fetch(`${baseUrl}/api/tasks`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...authHeaders },
       body: JSON.stringify({ title: 'Test dispatch', prompt: 'Run check' }),
     });
     const taskJson = (await taskRes.json()) as { task: { id: string } };
-    const dispatchRes = await fetch(`${baseUrl}/api/tasks/${taskJson.task.id}/dispatch`, { method: 'POST' });
+    const dispatchRes = await fetch(`${baseUrl}/api/tasks/${taskJson.task.id}/dispatch`, {
+      method: 'POST',
+      headers: authHeaders,
+    });
     expect(dispatchRes.status).toBe(501);
 
     ws.close();
@@ -175,11 +205,11 @@ describe('HTTP + WebSocket Server Integration', () => {
     expect(html).not.toContain('crossorigin');
     expect(html).not.toContain('/assets/');
 
-    // Verify PNA preflight for https sandbox origin
+    // Verify PNA preflight for exact plugin origin succeeds while googleusercontent.com is rejected
     const preflight = await fetch(`${baseUrl}/api/roster/emp-gm`, {
       method: 'OPTIONS',
       headers: {
-        Origin: 'https://antigravity-sandbox.googleusercontent.com',
+        Origin: 'plugin://antigravity-studio',
         'Access-Control-Request-Method': 'POST',
         'Access-Control-Request-Private-Network': 'true',
       },
@@ -187,10 +217,21 @@ describe('HTTP + WebSocket Server Integration', () => {
     expect(preflight.status).toBe(204);
     expect(preflight.headers.get('access-control-allow-private-network')).toBe('true');
 
+    const gucPreflight = await fetch(`${baseUrl}/api/roster/emp-gm`, {
+      method: 'OPTIONS',
+      headers: {
+        Origin: 'https://antigravity-sandbox.googleusercontent.com',
+        'Access-Control-Request-Method': 'POST',
+      },
+    });
+    expect(gucPreflight.status).toBe(403);
+
+    const sidecarHeaders = { 'Content-Type': 'application/json', 'X-Sidecar-Token': 'tok-abc' };
+
     // Verify POST outfit mutation updates both Live and Demo rosters immediately
     const patchRes = await fetch(`${baseUrl}/api/roster/emp-gm`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: sidecarHeaders,
       body: JSON.stringify({ appearance: { crosspetId: 'gemini-magician' } }),
     });
     expect(patchRes.status).toBe(200);
@@ -200,10 +241,12 @@ describe('HTTP + WebSocket Server Integration', () => {
 
     await fetch(`${baseUrl}/api/mode`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: sidecarHeaders,
       body: JSON.stringify({ mode: 'demo' }),
     });
-    const demoState = (await (await fetch(`${baseUrl}/api/state?mode=demo`)).json()) as {
+    const demoState = (await (
+      await fetch(`${baseUrl}/api/state?mode=demo`, { headers: { 'X-Sidecar-Token': 'tok-abc' } })
+    ).json()) as {
       roster: Array<{ id: string; appearance: { crosspetId?: string } }>;
     };
     expect(demoState.roster.find((r) => r.id === 'emp-gm')?.appearance.crosspetId).toBe('gemini-magician');
@@ -271,65 +314,110 @@ describe('HTTP + WebSocket Server Integration', () => {
     });
     expect(badHostStatus).toBe(403);
 
-    // plugin:// origin must supply matching X-Sidecar-Token
+    const authHeaders = { 'X-Sidecar-Token': 'sec-tok-123' };
+    const authJsonHeaders = { 'Content-Type': 'application/json', 'X-Sidecar-Token': 'sec-tok-123' };
+
+    // Exact plugin://antigravity-studio origin requires valid X-Sidecar-Token; arbitrary plugin:// is rejected
     const missingTok = await fetch(`${baseUrl}/api/state`, {
       headers: { Origin: 'plugin://antigravity-studio' },
     });
     expect(missingTok.status).toBe(403);
     const validTok = await fetch(`${baseUrl}/api/state`, {
-      headers: { Origin: 'plugin://antigravity-studio', 'X-Sidecar-Token': 'sec-tok-123' },
+      headers: { Origin: 'plugin://antigravity-studio', ...authHeaders },
     });
     expect(validTok.status).toBe(200);
+    const otherPlugin = await fetch(`${baseUrl}/api/state`, {
+      headers: { Origin: 'plugin://evil-plugin', ...authHeaders },
+    });
+    expect(otherPlugin.status).toBe(403);
 
-    // Cross-origin googleusercontent.com and other localhost ports must also supply valid token
+    // Arbitrary googleusercontent.com and foreign localhost ports must ALWAYS be rejected with 403 (even with token)
     const gucNoTok = await fetch(`${baseUrl}/api/state`, {
-      headers: { Origin: 'https://antigravity-sandbox.googleusercontent.com' },
+      headers: { Origin: 'https://attacker-demo.googleusercontent.com' },
     });
     expect(gucNoTok.status).toBe(403);
+    expect(gucNoTok.headers.get('access-control-allow-origin')).toBeNull();
     const gucWithTok = await fetch(`${baseUrl}/api/state`, {
-      headers: { Origin: 'https://antigravity-sandbox.googleusercontent.com', 'X-Sidecar-Token': 'sec-tok-123' },
+      headers: { Origin: 'https://attacker-demo.googleusercontent.com', ...authHeaders },
     });
-    expect(gucWithTok.status).toBe(200);
+    expect(gucWithTok.status).toBe(403);
 
     const otherPortNoTok = await fetch(`${baseUrl}/api/state`, {
-      headers: { Origin: 'http://localhost:9999' },
+      headers: { Origin: 'http://localhost:1' },
     });
     expect(otherPortNoTok.status).toBe(403);
     const otherPortWithTok = await fetch(`${baseUrl}/api/state`, {
-      headers: { Origin: 'http://localhost:9999', 'X-Sidecar-Token': 'sec-tok-123' },
+      headers: { Origin: 'http://localhost:9999', ...authHeaders },
     });
-    expect(otherPortWithTok.status).toBe(200);
+    expect(otherPortWithTok.status).toBe(403);
+
+    // Same-server origin is allowed when carrying valid token
+    const sameOriginOk = await fetch(`${baseUrl}/api/state`, {
+      headers: { Origin: baseUrl, ...authHeaders },
+    });
+    expect(sameOriginOk.status).toBe(200);
+
+    // Missing token even without Origin must return 403
+    expect((await fetch(`${baseUrl}/api/state`)).status).toBe(403);
 
     // HTML entry must NOT emit Access-Control-Allow-Origin (never leak boot token cross-origin)
     const rootCross = await fetch(`${baseUrl}/`, {
-      headers: { Origin: 'https://antigravity-sandbox.googleusercontent.com' },
+      headers: { Origin: 'https://attacker-demo.googleusercontent.com' },
     });
     expect(rootCross.headers.get('access-control-allow-origin')).toBeNull();
 
-    // SSE /api/events rejects missing cross-origin token and accepts valid ?token=
+    // SSE /api/events rejects missing token, accepts valid ?token= from allowed origin, and caps at 16 connections
     const sseDenied = await fetch(`${baseUrl}/api/events`, {
-      headers: { Origin: 'https://antigravity-sandbox.googleusercontent.com' },
+      headers: { Origin: 'plugin://antigravity-studio' },
     });
     expect(sseDenied.status).toBe(403);
-    const sseCtrl = new AbortController();
-    const sseOk = await fetch(`${baseUrl}/api/events?token=sec-tok-123`, {
-      headers: { Origin: 'https://antigravity-sandbox.googleusercontent.com' },
-      signal: sseCtrl.signal,
+    const sseControllers: AbortController[] = [];
+    for (let i = 0; i < 16; i += 1) {
+      const ctrl = new AbortController();
+      sseControllers.push(ctrl);
+      const res = await fetch(`${baseUrl}/api/events?token=sec-tok-123`, {
+        headers: { Origin: 'plugin://antigravity-studio' },
+        signal: ctrl.signal,
+      });
+      expect(res.status).toBe(200);
+    }
+    const sseOverflow = await fetch(`${baseUrl}/api/events?token=sec-tok-123`, {
+      headers: { Origin: 'plugin://antigravity-studio' },
     });
-    expect(sseOk.status).toBe(200);
-    sseCtrl.abort();
+    expect(sseOverflow.status).toBe(503);
+    for (const ctrl of sseControllers) ctrl.abort();
+
+    // Sensitive directory guards on /api/projects and /api/settings
+    const badProjectDir = await fetch(`${baseUrl}/api/projects`, {
+      method: 'POST',
+      headers: authJsonHeaders,
+      body: JSON.stringify({
+        name: 'Bad Root',
+        workspacePath: process.platform === 'win32' ? 'C:\\Windows' : '/etc',
+      }),
+    });
+    expect(badProjectDir.status).toBe(400);
+
+    const badStickerDir = await fetch(`${baseUrl}/api/settings`, {
+      method: 'PATCH',
+      headers: authJsonHeaders,
+      body: JSON.stringify({
+        loungeStickerDir: path.join(os.homedir(), '.ssh'),
+      }),
+    });
+    expect(badStickerDir.status).toBe(400);
 
     // Route enum validation -> 400 on invalid assignedDepartment or roster department
     const badDeptTask = await fetch(`${baseUrl}/api/tasks`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({ title: 'Bad Dept', prompt: 'test', assignedDepartment: 'nonexistent_dept' }),
     });
     expect(badDeptTask.status).toBe(400);
 
     const badDeptRoster = await fetch(`${baseUrl}/api/roster/emp-gm`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({ department: 'nonexistent_dept' }),
     });
     expect(badDeptRoster.status).toBe(400);
@@ -337,21 +425,21 @@ describe('HTTP + WebSocket Server Integration', () => {
     // /api/fun-stats validation, persistence, monotonic merge & Demo isolation
     const badSouv = await fetch(`${baseUrl}/api/fun-stats`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({ earnSouvenir: 'not_a_badge' }),
     });
     expect(badSouv.status).toBe(400);
 
     const badAction = await fetch(`${baseUrl}/api/fun-stats`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({ recordLounge: 'invalid_action' }),
     });
     expect(badAction.status).toBe(400);
 
     const earnRes = await fetch(`${baseUrl}/api/fun-stats`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({
         earnSouvenir: 'dance',
         recordLounge: 'coax',
@@ -371,26 +459,40 @@ describe('HTTP + WebSocket Server Integration', () => {
     // Demo mode must stay isolated from live fun-stats
     await fetch(`${baseUrl}/api/mode`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({ mode: 'demo' }),
     });
     await fetch(`${baseUrl}/api/fun-stats`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({ earnSouvenir: 'cheer', recordLounge: 'bonk' }),
     });
-    const liveAfterDemo = (await (await fetch(`${baseUrl}/api/state?mode=live`)).json()) as {
+    const liveAfterDemo = (await (
+      await fetch(`${baseUrl}/api/state?mode=live`, { headers: authHeaders })
+    ).json()) as {
       funStats: { souvenirs: string[]; lounge: { bonkCount: number } };
     };
     expect(liveAfterDemo.funStats.souvenirs).not.toContain('cheer');
     expect(liveAfterDemo.funStats.lounge.bonkCount).toBe(0);
     booted.demoAdapter.stop();
 
-    // Evil WS origin must be rejected during upgrade
-    const wsRejected = await new Promise<boolean>((resolve) => {
-      const badWs = new WebSocket(`ws://127.0.0.1:${booted.serverHandle.port}/ws`, {
-        headers: { Origin: 'https://evil.example.com' },
+    // Missing WS token and evil WS origin must both be rejected during upgrade
+    const wsMissingTokRejected = await new Promise<boolean>((resolve) => {
+      const badWs = new WebSocket(`ws://127.0.0.1:${booted.serverHandle.port}/ws`);
+      badWs.on('unexpected-response', (_req, res) => resolve(res.statusCode === 403));
+      badWs.on('error', () => resolve(true));
+      badWs.on('open', () => {
+        badWs.close();
+        resolve(false);
       });
+    });
+    expect(wsMissingTokRejected).toBe(true);
+
+    const wsRejected = await new Promise<boolean>((resolve) => {
+      const badWs = new WebSocket(
+        `ws://127.0.0.1:${booted.serverHandle.port}/ws?token=sec-tok-123`,
+        { headers: { Origin: 'https://evil.example.com' } },
+      );
       badWs.on('unexpected-response', (_req, res) => {
         resolve(res.statusCode === 403);
       });
@@ -411,14 +513,14 @@ describe('HTTP + WebSocket Server Integration', () => {
     // Invalid JSON -> 400; Oversized JSON -> 413
     const badJson = await fetch(`${baseUrl}/api/settings`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: '{not-valid-json',
     });
     expect(badJson.status).toBe(400);
 
     const huge = await fetch(`${baseUrl}/api/settings`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders,
       body: JSON.stringify({ pad: 'a'.repeat(300 * 1024) }),
     });
     expect(huge.status).toBe(413);

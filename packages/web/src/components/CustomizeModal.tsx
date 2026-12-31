@@ -525,6 +525,32 @@ export const CustomizeModal: React.FC<CustomizeModalProps> = ({
                     : t('正在检查本地素材目录…', 'Checking local sticker folder…')}
                 </div>
               </div>
+
+              {snapshot.dataDir && (
+                <div className="cozy-card">
+                  <h4>💾 {t('本地数据存储目录', 'Local Data Directory')}</h4>
+                  <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginBottom: 6 }}>
+                    {t(
+                      '员工定制、经验值、纪念册、任务与历史时间线保存在独立用户数据目录中（每次保存自动保留 .bak 备份），插件升级或重装时不会丢失。',
+                      'Staff outfits, XP, souvenirs, tasks, and timeline are stored in a persistent user data folder (with automatic .bak backups), safe across plugin upgrades.',
+                    )}
+                  </div>
+                  <div
+                    style={{
+                      fontFamily: 'monospace',
+                      fontSize: 11,
+                      padding: '6px 9px',
+                      borderRadius: 8,
+                      background: '#F8EFE0',
+                      border: '1px solid #E6D3BD',
+                      color: '#4A3525',
+                      wordBreak: 'break-all',
+                    }}
+                  >
+                    {snapshot.dataDir}
+                  </div>
+                </div>
+              )}
             </>
           )}
         </div>

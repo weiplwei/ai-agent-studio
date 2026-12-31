@@ -155,8 +155,10 @@ function loadSidecarPreloadJs(): string {
   return FALLBACK_PRELOAD_JS;
 }
 
-const ALLOWED_CORS_ORIGIN_RE = /^(?:plugin:\/\/[a-z0-9._-]+|vscode-webview:\/\/[a-z0-9._-]+|vscode-file:\/\/[a-z0-9._-]*|https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?|https:\/\/[a-z0-9.-]+\.googleusercontent\.com)$/i;
+const ALLOWED_PLUGIN_ORIGIN = 'plugin://antigravity-studio';
+const LOOPBACK_DEV_ORIGIN_RE = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\d{1,5}$/i;
 const LOOPBACK_HOST_HEADER_RE = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/i;
+const MAX_SSE_CLIENTS = 16;
 
 function isLoopbackHostHeader(hostHeader: string | undefined): boolean {
   if (!hostHeader || !hostHeader.trim()) return true;
@@ -181,9 +183,46 @@ function isCorsEnabledPath(pathname: string): boolean {
   );
 }
 
-function isAllowedOrigin(originHeader: string | undefined): boolean {
+function isAllowedOrigin(originHeader: string | undefined, serverPort: number): boolean {
   if (!originHeader || !originHeader.trim()) return true;
-  return ALLOWED_CORS_ORIGIN_RE.test(originHeader.trim());
+  const lower = originHeader.trim().toLowerCase();
+  if (isSameServerOrigin(lower, serverPort)) return true;
+  if (lower === ALLOWED_PLUGIN_ORIGIN) return true;
+  const explicitDevOrigin = process.env.STUDIO_DEV_CORS_ORIGIN?.trim().toLowerCase();
+  if (explicitDevOrigin && LOOPBACK_DEV_ORIGIN_RE.test(explicitDevOrigin) && lower === explicitDevOrigin) {
+    return true;
+  }
+  return false;
+}
+
+function isForbiddenSensitiveDir(rawPath: string): boolean {
+  const trimmed = rawPath.trim();
+  if (!trimmed || trimmed.includes('\0')) return true;
+  const resolved = path.resolve(trimmed);
+  const parsed = path.parse(resolved);
+  // Reject filesystem roots like C:\ or /
+  if (resolved === parsed.root) return true;
+  const norm = resolved.replace(/\\/g, '/').toLowerCase().replace(/\/+$/, '');
+  const homeNorm = os.homedir().replace(/\\/g, '/').toLowerCase().replace(/\/+$/, '');
+
+  const forbiddenPrefixes = [
+    'c:/windows',
+    'c:/program files',
+    'c:/program files (x86)',
+    'c:/programdata',
+    '/etc',
+    '/proc',
+    '/sys',
+    '/dev',
+    '/boot',
+    '/root',
+    `${homeNorm}/.ssh`,
+    `${homeNorm}/.gnupg`,
+    `${homeNorm}/.aws`,
+    `${homeNorm}/.kube`,
+    `${homeNorm}/.docker`,
+  ];
+  return forbiddenPrefixes.some((p) => norm === p || norm.startsWith(`${p}/`));
 }
 
 function safeTokenEquals(provided: string, expected: string): boolean {
@@ -193,11 +232,15 @@ function safeTokenEquals(provided: string, expected: string): boolean {
   return crypto.timingSafeEqual(a, b);
 }
 
-function applyCorsHeaders(req: http.IncomingMessage, res: http.ServerResponse): boolean {
+function applyCorsHeaders(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  serverPort: number,
+): boolean {
   const originHeader = req.headers.origin;
   if (typeof originHeader !== 'string' || !originHeader.trim()) return true;
   const trimmed = originHeader.trim();
-  if (!ALLOWED_CORS_ORIGIN_RE.test(trimmed)) {
+  if (!isAllowedOrigin(trimmed, serverPort)) {
     return false;
   }
   if (
@@ -278,6 +321,7 @@ export async function startStudioHttpWsServer(opts: {
   host: string;
   port: number;
   webDistDir: string;
+  dataDir?: string;
   hostBound?: boolean;
   version?: string;
   shutdownSecret?: string;
@@ -290,7 +334,7 @@ export async function startStudioHttpWsServer(opts: {
   demoAdapter: DemoAdapter;
 }): Promise<StudioServerHandle> {
   const { engine, bus, conversationApi, demoAdapter, webDistDir } = opts;
-  const expectedToken = (opts.sidecarToken ?? '').trim();
+  const expectedToken = (opts.sidecarToken ?? '').trim() || crypto.randomBytes(32).toString('hex');
   const sseClients = new Set<http.ServerResponse>();
   const dispatchingTaskIds = new Set<string>();
   const preloadJs = loadSidecarPreloadJs();
@@ -311,9 +355,12 @@ export async function startStudioHttpWsServer(opts: {
       }
       const pathname = url.pathname;
       const method = (req.method ?? 'GET').toUpperCase();
+      const actualPort = (server.address() as AddressInfo | null)?.port ?? opts.port;
 
       const corsPath = isCorsEnabledPath(pathname);
-      const originAllowed = corsPath ? applyCorsHeaders(req, res) : isAllowedOrigin(req.headers.origin);
+      const originAllowed = corsPath
+        ? applyCorsHeaders(req, res, actualPort)
+        : isAllowedOrigin(req.headers.origin, actualPort);
 
       if (!originAllowed && (pathname.startsWith('/api/') || (method !== 'GET' && method !== 'HEAD'))) {
         sendJson(res, 403, { ok: false, error: 'Forbidden Origin' });
@@ -332,13 +379,33 @@ export async function startStudioHttpWsServer(opts: {
       }
 
       if ((pathname === '/api/health' || pathname === '/healthz') && method === 'GET') {
+        const providedHeader =
+          typeof req.headers['x-sidecar-token'] === 'string' ? req.headers['x-sidecar-token'].trim() : '';
+        const providedShutdown =
+          typeof req.headers['x-studio-shutdown-secret'] === 'string'
+            ? req.headers['x-studio-shutdown-secret'].trim()
+            : '';
+        const isAuthed =
+          (providedHeader.length > 0 && safeTokenEquals(providedHeader, expectedToken)) ||
+          (Boolean(opts.shutdownSecret) &&
+            providedShutdown.length > 0 &&
+            safeTokenEquals(providedShutdown, opts.shutdownSecret!));
+        if (!isAuthed) {
+          sendJson(res, 200, {
+            ok: true,
+            version: opts.version ?? '1.1.2',
+            hostBound: Boolean(opts.hostBound),
+          });
+          return;
+        }
         sendJson(res, 200, {
           ok: true,
-          version: opts.version ?? '1.1.1',
+          version: opts.version ?? '1.1.2',
           pid: process.pid,
           mode: engine.getMode(),
           hostBound: Boolean(opts.hostBound),
           webDistDir,
+          ...(opts.dataDir ? { dataDir: opts.dataDir } : {}),
           uptimeSec: Math.round(process.uptime()),
           capabilities: engine.getCapabilities(),
         });
@@ -378,17 +445,13 @@ export async function startStudioHttpWsServer(opts: {
         return;
       }
 
-      if (expectedToken && pathname.startsWith('/api/')) {
-        const actualPort = (server.address() as AddressInfo | null)?.port ?? opts.port;
+      if (pathname.startsWith('/api/')) {
         const providedHeader = req.headers['x-sidecar-token'];
         const headerToken = typeof providedHeader === 'string' ? providedHeader.trim() : '';
         const allowQueryToken = pathname === '/api/events' || pathname === '/api/lounge-stickers/file';
         const provided =
           headerToken || (allowQueryToken ? (url.searchParams.get('token') ?? '').trim() : '');
-        const originStr = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
-        const isCrossOrigin = originStr.length > 0 && !isSameServerOrigin(originStr, actualPort);
-        const requiresToken = provided.length > 0 || isCrossOrigin;
-        if (requiresToken && !safeTokenEquals(provided, expectedToken)) {
+        if (!provided || !safeTokenEquals(provided, expectedToken)) {
           sendJson(res, 403, { ok: false, error: 'Invalid or missing X-Sidecar-Token' });
           return;
         }
@@ -428,6 +491,10 @@ export async function startStudioHttpWsServer(opts: {
       }
 
       if (pathname === '/api/events' && method === 'GET') {
+        if (sseClients.size >= MAX_SSE_CLIENTS) {
+          sendJson(res, 503, { ok: false, error: 'Too many SSE connections' });
+          return;
+        }
         res.writeHead(200, {
           'Content-Type': 'text/event-stream; charset=utf-8',
           'Cache-Control': 'no-cache',
@@ -480,9 +547,17 @@ export async function startStudioHttpWsServer(opts: {
           sendJson(res, 400, { ok: false, error: '项目名称不能为空' });
           return;
         }
+        let workspacePath: string | null = null;
+        if (typeof body.workspacePath === 'string' && body.workspacePath.trim()) {
+          if (isForbiddenSensitiveDir(body.workspacePath)) {
+            sendJson(res, 400, { ok: false, error: '不允许关联文件系统根目录或系统敏感目录' });
+            return;
+          }
+          workspacePath = body.workspacePath.trim();
+        }
         const project = engine.createProject({
           name,
-          workspacePath: typeof body.workspacePath === 'string' ? body.workspacePath : null,
+          workspacePath,
           description: typeof body.description === 'string' ? body.description : '',
         });
         sendJson(res, 201, { ok: true, project });
@@ -701,6 +776,14 @@ export async function startStudioHttpWsServer(opts: {
           sendJson(res, 400, { ok: false, error: 'Invalid settings payload' });
           return;
         }
+        if (
+          typeof body.loungeStickerDir === 'string' &&
+          body.loungeStickerDir.trim() &&
+          isForbiddenSensitiveDir(body.loungeStickerDir)
+        ) {
+          sendJson(res, 400, { ok: false, error: '不允许将系统敏感目录设为表情素材目录' });
+          return;
+        }
         const settings = engine.updateSettings(body);
         sendJson(res, 200, { ok: true, settings, snapshot: engine.getSnapshot() });
         return;
@@ -897,7 +980,7 @@ export async function startStudioHttpWsServer(opts: {
           const html = renderHtmlEntry(indexHtml, {
             isSidecar: Boolean(opts.preferSingleFileHtml),
             port: actualPort,
-            token: opts.sidecarToken ?? '',
+            token: expectedToken,
           });
           res.writeHead(200, {
             'Content-Type': 'text/html; charset=utf-8',
@@ -944,25 +1027,23 @@ export async function startStudioHttpWsServer(opts: {
         done(false, 403, 'Forbidden Host');
         return;
       }
-      if (!isAllowedOrigin(info.origin)) {
+      if (!isAllowedOrigin(info.origin, addr.port)) {
         done(false, 403, 'Forbidden Origin');
         return;
       }
-      if (expectedToken && info.origin && !isSameServerOrigin(info.origin, addr.port)) {
-        const headerVal = info.req.headers['x-sidecar-token'];
-        let provided = typeof headerVal === 'string' ? headerVal.trim() : '';
-        if (!provided && info.req.url) {
-          try {
-            const wsUrl = new URL(info.req.url, `http://127.0.0.1:${addr.port}`);
-            provided = (wsUrl.searchParams.get('token') ?? '').trim();
-          } catch {
-            // ignore malformed ws url
-          }
+      const headerVal = info.req.headers['x-sidecar-token'];
+      let provided = typeof headerVal === 'string' ? headerVal.trim() : '';
+      if (!provided && info.req.url) {
+        try {
+          const wsUrl = new URL(info.req.url, `http://127.0.0.1:${addr.port}`);
+          provided = (wsUrl.searchParams.get('token') ?? '').trim();
+        } catch {
+          // ignore malformed ws url
         }
-        if (!safeTokenEquals(provided, expectedToken)) {
-          done(false, 403, 'Invalid or missing X-Sidecar-Token');
-          return;
-        }
+      }
+      if (!provided || !safeTokenEquals(provided, expectedToken)) {
+        done(false, 403, 'Invalid or missing X-Sidecar-Token');
+        return;
       }
       done(true);
     },
